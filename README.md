@@ -35,6 +35,24 @@ Then open:
 - http://localhost:8000/api/health  (should say database: ok)
 - http://localhost:8000/docs  (try the endpoints in the browser)
 
+## Run the engine (clip -> files, no website needed)
+
+The engine is a plain list of steps in `backend/engine/`. Each step saves a file.
+Done so far: step 1 (read the video, extract audio) and step 2 (transcribe).
+
+```powershell
+cd backend
+# fake transcript, just to test the flow (needs only FFmpeg):
+python -m engine.run path\to\clip.mp4 --provider mock
+
+# real transcript with Whisper (one-time install, model downloads on first run):
+pip install -r requirements-engine.txt
+python -m engine.run path\to\clip.mp4 --provider faster-whisper
+```
+
+Results go to `storage/runs/<clip name>/` (`info.json`, `audio.wav`, `transcript.json`).
+FFmpeg must be installed and on PATH (`ffmpeg -version` should work).
+
 ## Run the tests
 
 ```powershell
