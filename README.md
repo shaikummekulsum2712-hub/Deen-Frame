@@ -37,21 +37,35 @@ Then open:
 
 ## Run the engine (clip -> files, no website needed)
 
-The engine is a plain list of steps in `backend/engine/`. Each step saves a file.
-Done so far: step 1 (read the video, extract audio) and step 2 (transcribe).
+The engine lives in `backend/engine/`. Each step is a plain function, and a LangGraph
+graph (`graph.py`) wires them together, stops the run if a step fails, and records a
+trace (time, model, tokens, retries, errors) for every step.
+
+Done so far: ingest (read video, extract audio) -> transcribe -> analyse (topic, claims,
+suggested output types). The run then stops at the human-review checkpoint.
 
 ```powershell
 cd backend
-# fake transcript, just to test the flow (needs only FFmpeg):
-python -m engine.run path\to\clip.mp4 --provider mock
+# everything fake, just to test the flow (needs only FFmpeg):
+python -m engine.run path\to\clip.mp4
 
-# real transcript with Whisper (one-time install, model downloads on first run):
+# real transcript with Whisper + real analysis with Groq:
 pip install -r requirements-engine.txt
-python -m engine.run path\to\clip.mp4 --provider faster-whisper
+# put GROQ_API_KEY=... in backend\.env first (free key from console.groq.com)
+python -m engine.run path\to\clip.mp4 --asr faster-whisper --llm groq
 ```
 
-Results go to `storage/runs/<clip name>/` (`info.json`, `audio.wav`, `transcript.json`).
+Results go to `storage/runs/<clip name>/`: `info.json`, `audio.wav`, `transcript.json`,
+`analysis.json`, `trace.json`. The table printed at the end is the same trace.
 FFmpeg must be installed and on PATH (`ffmpeg -version` should work).
+
+How the LLM layer stays reliable (`engine/llm.py`):
+- Generate -> validate -> repair: the answer must match a Pydantic schema and pass a
+  meaning check (every quoted claim must really be in the transcript), otherwise the
+  error is sent back to the model to fix it.
+- Temporary API errors (rate limit, server trouble) are retried with exponential backoff
+  and jitter. Bad API keys fail immediately.
+- The LLM never sets timestamps; our code matches quotes to transcript segments.
 
 ## Run the tests
 

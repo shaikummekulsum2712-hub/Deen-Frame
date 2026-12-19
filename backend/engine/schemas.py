@@ -4,7 +4,11 @@
 #       a confusing crash three steps later.
 # HOW:  Plain Pydantic classes. Add a new class here whenever a new step produces data.
 
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.enums import OutputType
 
 
 class MediaInfo(BaseModel):
@@ -26,3 +30,28 @@ class Transcript(BaseModel):
     language: str
     full_text: str
     segments: list[Segment]
+
+
+# ---- step 3: source analysis -------------------------------------------------
+# The LLM must return exactly this shape. Pydantic rejects anything else, and the
+# analysis step adds a second check (every quote must really be in the transcript).
+
+
+class Claim(BaseModel):
+    id: str = Field(description="short id like c1, c2")
+    quoted_text: str = Field(description="exact words copied from the transcript")
+    normalised_text: str = Field(description="the claim restated clearly in one sentence")
+    claim_type: Literal["factual", "opinion", "question"]
+    needs_research: bool = Field(description="true only if it is a checkable factual claim")
+    confidence: float = Field(ge=0, le=1)
+    # filled in by our code, never by the LLM, by matching the quote to transcript segments
+    start: float | None = None
+    end: float | None = None
+
+
+class Analysis(BaseModel):
+    main_topic: str
+    neutral_summary: str = Field(description="what the clip says, without judging it")
+    claims: list[Claim]
+    suggested_output_types: list[OutputType]
+    unclear_parts: list[str] = []

@@ -1,47 +1,51 @@
-# WHAT: The command-line runner for the engine. Runs the steps in order for one clip and
-#       saves each step's result as a file in a run folder.
-# WHY:  We want to get a video out and inspect every stage, without needing the website.
-#       Each step saves a file, so a failed step can be fixed and re-run without
-#       redoing the earlier ones (and without paying for them again).
-# HOW:  python -m engine.run path/to/clip.mp4 --provider mock
-#       Output goes to storage/runs/<clip name>/ : info.json, audio.wav, transcript.json.
-#       New steps are added by writing one function and adding it to run_pipeline().
+# WHAT: The command-line runner. Builds the graph, runs it on one clip, saves the trace,
+#       and prints the per-step table (time, model, tokens, retries, errors).
+# WHY:  We want to run the engine and inspect every stage without the website. The same
+#       trace.json is what the "how this was made" panel will show later.
+# HOW:  python -m engine.run path/to/clip.mp4 --asr mock --llm mock
+#       --asr  : mock or faster-whisper        --llm : mock or groq
+#       Output goes to storage/runs/<clip name>/ : info.json, audio.wav, transcript.json,
+#       analysis.json, trace.json.
 
 import argparse
+import json
 from pathlib import Path
 
-from engine.media import EngineError, extract_audio, probe
-from engine.transcribe import transcribe
+from engine.errors import EngineError
+from engine.graph import build_graph
+from engine.trace import format_trace
 
 
-def run_pipeline(clip: Path, out_root: Path, provider: str = "mock") -> Path:
-    run_dir = out_root / clip.stem
+def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock", domain: str = "islamic") -> dict:
+    clip = Path(clip)
+    run_dir = Path(out_root) / clip.stem
+    graph = build_graph(asr=asr, llm_provider=llm, domain=domain)
+    final = graph.invoke({"clip": str(clip), "run_dir": str(run_dir)})
     run_dir.mkdir(parents=True, exist_ok=True)
-
-    print("[1/2] Reading media info and extracting audio...")
-    info = probe(clip)
-    (run_dir / "info.json").write_text(info.model_dump_json(indent=2))
-    audio = extract_audio(clip, run_dir / "audio.wav")
-
-    print(f"[2/2] Transcribing with '{provider}'...")
-    transcript = transcribe(audio, provider=provider)
-    (run_dir / "transcript.json").write_text(transcript.model_dump_json(indent=2))
-
-    print(f"Done. Files are in {run_dir}")
-    return run_dir
+    (run_dir / "trace.json").write_text(json.dumps(final["trace"], indent=2))
+    final["run_dir"] = str(run_dir)
+    return final
 
 
 def main():
     parser = argparse.ArgumentParser(description="Run the Deen Frame engine on a clip")
     parser.add_argument("clip", type=Path)
-    parser.add_argument("--provider", default="mock", help="mock or faster-whisper")
+    parser.add_argument("--asr", default="mock", help="mock or faster-whisper")
+    parser.add_argument("--llm", default="mock", help="mock or groq")
     parser.add_argument("--out", type=Path, default=Path("../storage/runs"))
     args = parser.parse_args()
     try:
-        run_pipeline(args.clip, args.out, args.provider)
+        final = run_pipeline(args.clip, args.out, asr=args.asr, llm=args.llm)
     except EngineError as e:
         print(f"Error: {e}")
         raise SystemExit(1)
+    print(format_trace(final["trace"]))
+    if final.get("error"):
+        raise SystemExit(1)
+    topic = final["analysis"]["main_topic"]
+    print(f"\nTopic: {topic}")
+    print(f"Files are in {final['run_dir']}")
+    print("Next: review the analysis, then choose an output type (human checkpoint).")
 
 
 if __name__ == "__main__":

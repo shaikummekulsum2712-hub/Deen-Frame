@@ -1,0 +1,62 @@
+# WHAT: The per-step trace. A decorator that times each graph step and records what
+#       happened (status, seconds, model, tokens, attempts, error), plus a function that
+#       prints the trace as a table.
+# WHY:  The plan says the user can open a "how this was made" view: latency, tokens,
+#       retries and errors for every step. Recording it in ONE place (this decorator)
+#       means steps never need their own timing code, and a failed step is recorded too.
+# HOW:  Put @traced("step name") above a graph step. The step may return a special key
+#       "_info" (dict with model, tokens_in, tokens_out, attempts, retries). The wrapper
+#       moves it into the trace entry, adds the timing, and returns the trace as
+#       {"trace": [entry]}. LangGraph joins these lists across steps automatically
+#       (see the Annotated list in graph.py).
+
+import functools
+import time
+
+from engine.errors import EngineError
+
+
+def traced(name: str):
+    def decorator(fn):
+        @functools.wraps(fn)
+        def wrapper(state):
+            entry = {
+                "step": name, "status": "ok", "seconds": 0.0, "model": None,
+                "tokens_in": 0, "tokens_out": 0, "attempts": 1, "retries": 0, "error": None,
+            }
+            start = time.perf_counter()
+            try:
+                update = fn(state) or {}
+            except EngineError as e:
+                update = {"error": str(e)}
+                entry.update(status="failed", error=str(e))
+            except Exception as e:  # a bug, not a user problem: still record it cleanly
+                message = f"Unexpected error in {name}: {type(e).__name__}: {e}"
+                update = {"error": message}
+                entry.update(status="failed", error=message)
+            entry.update(update.pop("_info", {}))
+            entry["seconds"] = round(time.perf_counter() - start, 3)
+            update["trace"] = [entry]
+            return update
+
+        return wrapper
+
+    return decorator
+
+
+def format_trace(trace: list[dict]) -> str:
+    lines = [f"{'STEP':<12}{'STATUS':<9}{'TIME':>8}  {'MODEL':<28}{'TOKENS in/out':>15}{'TRIES':>7}"]
+    for t in trace:
+        model = t["model"] or "-"
+        tokens = f"{t['tokens_in']}/{t['tokens_out']}"
+        lines.append(
+            f"{t['step']:<12}{t['status']:<9}{t['seconds']:>7.2f}s  {model:<28}{tokens:>15}{t['attempts']:>7}"
+        )
+        if t["retries"]:
+            lines.append(f"{'':<12}(retried {t['retries']}x after temporary API errors)")
+        if t["error"]:
+            lines.append(f"{'':<12}error: {t['error']}")
+    total_s = sum(t["seconds"] for t in trace)
+    total_tok = sum(t["tokens_in"] + t["tokens_out"] for t in trace)
+    lines.append(f"Total: {total_s:.2f}s, {total_tok} tokens, cost $0.00 (free tier)")
+    return "\n".join(lines)

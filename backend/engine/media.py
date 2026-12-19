@@ -11,11 +11,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from engine.errors import EngineError
 from engine.schemas import MediaInfo
-
-
-class EngineError(Exception):
-    """A readable error from any engine step (shown to the user, no stack trace needed)."""
 
 
 def _run(cmd: list[str]) -> str:

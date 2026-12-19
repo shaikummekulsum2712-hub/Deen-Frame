@@ -79,6 +79,7 @@ def test_unknown_provider_is_a_clear_error(tmp_path):
 
 
 def test_full_run_writes_all_files(clip, tmp_path):
-    run_dir = run_pipeline(clip, tmp_path / "runs", provider="mock")
-    for name in ("info.json", "audio.wav", "transcript.json"):
+    final = run_pipeline(clip, tmp_path / "runs", asr="mock", llm="mock")
+    run_dir = tmp_path / "runs" / "sample"
+    for name in ("info.json", "audio.wav", "transcript.json", "analysis.json", "trace.json"):
         assert (run_dir / name).exists()

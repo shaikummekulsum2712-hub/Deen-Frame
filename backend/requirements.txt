@@ -6,3 +6,5 @@ pydantic-settings>=2.3
 psycopg[binary]>=3.2
 pytest>=8.0
 httpx>=0.27
+langgraph>=1.0
+langchain-core>=1.0
