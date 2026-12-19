@@ -1,0 +1,29 @@
+# WHAT: Starts a PostgreSQL database that already has the pgvector extension available.
+# WHY:  Installing PostgreSQL + pgvector by hand on Windows is painful. Docker gives
+#       everyone the same database with one command, and it can be deleted cleanly.
+# HOW:  Run `docker compose up -d` from the repo root. The pgvector image is normal
+#       PostgreSQL plus the vector extension. Any .sql file placed in
+#       /docker-entrypoint-initdb.d runs once, the first time the database is created.
+#       Data is kept in the named volume `pgdata`, so it survives restarts.
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: deenframe-db
+    environment:
+      POSTGRES_USER: deenframe
+      POSTGRES_PASSWORD: deenframe
+      POSTGRES_DB: deenframe
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U deenframe -d deenframe"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

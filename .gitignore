@@ -1,0 +1,24 @@
+# secrets and local settings
+.env
+*.env
+!.env.example
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# node
+node_modules/
+dist/
+
+# local media storage (uploads, audio, renders) - never commit these
+storage/
+
+# editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

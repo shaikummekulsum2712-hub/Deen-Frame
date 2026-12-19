@@ -1,0 +1,21 @@
+# WHAT: Reads all settings (database url, app mode, allowed frontend origins) in one place.
+# WHY:  Secrets and machine-specific values must not be hard-coded in source files.
+#       Every other file imports `settings` from here instead of reading env vars itself.
+# HOW:  A pydantic-settings class. Each attribute is a setting with a default.
+#       pydantic-settings fills it from an environment variable with the same name
+#       (DATABASE_URL, APP_ENV, ...) or from the .env file, and falls back to the default.
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    # reads backend/.env if it exists; ignores variables we don't use yet
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    app_env: str = "development"
+    database_url: str = "postgresql+psycopg://deenframe:deenframe@localhost:5432/deenframe"
+    # the React dev server (Vite) runs here, so the browser is allowed to call our API
+    cors_origins: list[str] = ["http://localhost:5173"]
+
+
+settings = Settings()
