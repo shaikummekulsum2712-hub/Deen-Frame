@@ -1,4 +1,5 @@
-# WHAT: The database table definitions. Right now just one table: projects.
+# WHAT: The database table definitions: projects, plus the two evidence tables
+#       (quran_ayahs and hadiths) that the research step searches.
 # WHY:  The Project is the root of everything else (media, transcript, scripts, renders
 #       will all point back to a project id in later phases).
 # HOW:  Each class is a table, each Column a field. output_spec is stored as JSON
@@ -9,7 +10,8 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, Integer, String
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import JSON, DateTime, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -18,6 +20,10 @@ from app.enums import ProjectStatus
 
 # JSONB on PostgreSQL, plain JSON on SQLite (the tests use SQLite)
 JsonType = JSON().with_variant(JSONB(), "postgresql")
+
+# a 384-number vector on PostgreSQL (pgvector), plain JSON list on SQLite
+EMBEDDING_DIM = 384
+EmbeddingType = JSON().with_variant(Vector(EMBEDDING_DIM), "postgresql")
 
 
 def now_utc():
@@ -42,3 +48,38 @@ class Project(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now_utc, onupdate=now_utc
     )
+
+
+class QuranAyah(Base):
+    """One verse. Arabic and translation are stored exactly as downloaded, never edited."""
+
+    __tablename__ = "quran_ayahs"
+    __table_args__ = (UniqueConstraint("surah", "ayah"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    surah: Mapped[int] = mapped_column(Integer)
+    ayah: Mapped[int] = mapped_column(Integer)
+    arabic: Mapped[str] = mapped_column(Text)
+    translation: Mapped[str] = mapped_column(Text)
+    translator: Mapped[str] = mapped_column(String(100))
+    # search vector made from the English translation (see engine/embed.py)
+    embedding: Mapped[list | None] = mapped_column(EmbeddingType, nullable=True)
+
+
+class Hadith(Base):
+    """One hadith from Sahih al-Bukhari or Sahih Muslim, text stored as downloaded."""
+
+    __tablename__ = "hadiths"
+    __table_args__ = (UniqueConstraint("collection", "number"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    collection: Mapped[str] = mapped_column(String(20))  # "bukhari" or "muslim"
+    # text, not integer: a few Bukhari entries are numbered like "3.1"
+    number: Mapped[str] = mapped_column(String(12))
+    arabic: Mapped[str] = mapped_column(Text)
+    english: Mapped[str] = mapped_column(Text)
+    translator: Mapped[str] = mapped_column(String(100))
+    # grades exactly as the dataset gives them. Both collections come with none, and we
+    # never make one up.
+    grades: Mapped[list] = mapped_column(JsonType, default=list)
+    embedding: Mapped[list | None] = mapped_column(EmbeddingType, nullable=True)

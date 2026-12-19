@@ -1,30 +1,68 @@
 # WHAT: The command-line runner. Builds the graph, runs it on one clip, saves the trace,
-#       and prints the per-step table (time, model, tokens, retries, errors).
+#       and prints the per-step table (time, model, tokens, retries, tool calls, errors).
 # WHY:  We want to run the engine and inspect every stage without the website. The same
 #       trace.json is what the "how this was made" panel will show later.
-# HOW:  python -m engine.run path/to/clip.mp4 --asr mock --llm mock
-#       --asr  : mock or faster-whisper        --llm : mock or groq
+#       The run happens in two rounds because a human decides in between:
+#         round 1: python -m engine.run clip.mp4
+#                  -> ingest, transcribe, analyse, then STOPS so you can review analysis.json
+#         round 2: python -m engine.run clip.mp4 --resume --output-type educational_explanation
+#                  -> loads the saved transcript + analysis (nothing is redone) and
+#                     continues with research.
+# HOW:  --asr mock|faster-whisper   --llm mock|groq   --domain islamic
 #       Output goes to storage/runs/<clip name>/ : info.json, audio.wav, transcript.json,
-#       analysis.json, trace.json.
+#       analysis.json, research.json, trace.json (a resumed run adds to the old trace).
 
 import argparse
 import json
 from pathlib import Path
 
+from app.enums import OutputType
 from engine.errors import EngineError
 from engine.graph import build_graph
 from engine.trace import format_trace
 
 
-def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock", domain: str = "islamic") -> dict:
+def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock",
+                 domain: str = "islamic", output_type: str | None = None, resume: bool = False) -> dict:
+    valid_types = [t.value for t in OutputType]
+    if output_type and output_type not in valid_types:
+        raise EngineError(f"Unknown output type '{output_type}'. Choose one of: {', '.join(valid_types)}")
     clip = Path(clip)
     run_dir = Path(out_root) / clip.stem
+    state = {"clip": str(clip), "run_dir": str(run_dir)}
+    old_trace = []
+    if resume:
+        for key in ("transcript", "analysis"):
+            path = run_dir / f"{key}.json"
+            if not path.exists():
+                raise EngineError(f"Nothing to resume: {path} is missing. Run the clip once without --resume first.")
+            state[key] = json.loads(path.read_text(encoding="utf-8"))
+        trace_path = run_dir / "trace.json"
+        old_trace = json.loads(trace_path.read_text()) if trace_path.exists() else []
+    if output_type:
+        state["output_type"] = output_type
+
     graph = build_graph(asr=asr, llm_provider=llm, domain=domain)
-    final = graph.invoke({"clip": str(clip), "run_dir": str(run_dir)})
+    final = graph.invoke(state)
+    # a step that ran again replaces its old row (e.g. an earlier "research skipped")
+    new_steps = {t["step"] for t in final.get("trace", [])}
+    final["trace"] = [t for t in old_trace if t["step"] not in new_steps] + final.get("trace", [])
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "trace.json").write_text(json.dumps(final["trace"], indent=2))
     final["run_dir"] = str(run_dir)
     return final
+
+
+def print_research(research: dict):
+    if research.get("skipped"):
+        print(f"\nResearch skipped: {research['reason']}")
+        return
+    for t in research["targets"]:
+        print(f"\nResearch target: {t['target']}  [{t['outcome']}]")
+        for e in t["evidence"]:
+            print(f"  - {e['reference']} ({e['stance']}): {e['relevance_note']}")
+    for w in research["warnings"]:
+        print(f"\nNote: {w}")
 
 
 def main():
@@ -32,20 +70,27 @@ def main():
     parser.add_argument("clip", type=Path)
     parser.add_argument("--asr", default="mock", help="mock or faster-whisper")
     parser.add_argument("--llm", default="mock", help="mock or groq")
+    parser.add_argument("--domain", default="islamic")
+    parser.add_argument("--output-type", default=None, help="chosen after reviewing the analysis")
+    parser.add_argument("--resume", action="store_true", help="reuse the saved transcript and analysis")
     parser.add_argument("--out", type=Path, default=Path("../storage/runs"))
     args = parser.parse_args()
     try:
-        final = run_pipeline(args.clip, args.out, asr=args.asr, llm=args.llm)
+        final = run_pipeline(args.clip, args.out, args.asr, args.llm, args.domain, args.output_type, args.resume)
     except EngineError as e:
         print(f"Error: {e}")
         raise SystemExit(1)
     print(format_trace(final["trace"]))
     if final.get("error"):
         raise SystemExit(1)
-    topic = final["analysis"]["main_topic"]
-    print(f"\nTopic: {topic}")
-    print(f"Files are in {final['run_dir']}")
-    print("Next: review the analysis, then choose an output type (human checkpoint).")
+    if final.get("research"):
+        print_research(final["research"])
+        print(f"\nFiles are in {final['run_dir']}")
+        print("Next: script writing (coming next).")
+    else:
+        print(f"\nTopic: {final['analysis']['main_topic']}")
+        print(f"Files are in {final['run_dir']}")
+        print("Next: review analysis.json, then re-run with --resume --output-type <type>.")
 
 
 if __name__ == "__main__":

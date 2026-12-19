@@ -55,3 +55,43 @@ class Analysis(BaseModel):
     claims: list[Claim]
     suggested_output_types: list[OutputType]
     unclear_parts: list[str] = []
+
+
+# ---- step 4: research ------------------------------------------------------------
+# What the LLM may return when judging evidence: only an id, a stance and a note.
+# It can never return verse or hadith TEXT. The text always comes from the database.
+
+
+class AssessedItem(BaseModel):
+    evidence_id: str = Field(description="copied exactly from the list, like quran:2:185")
+    stance: Literal["supports", "contradicts", "partially_supports", "relevant_context", "not_relevant"]
+    relevance_note: str = Field(max_length=500, description="one or two plain sentences")
+
+
+class Assessment(BaseModel):
+    items: list[AssessedItem]
+
+
+class EvidenceItem(BaseModel):
+    id: str
+    kind: Literal["quran", "hadith"]
+    reference: str  # e.g. "Quran 2:185" or "Sahih al-Bukhari 39"
+    arabic: str
+    translation: str
+    credit: str  # who must be credited when this is shown
+    stance: str
+    relevance_note: str
+    verification: str = "text_from_database"
+
+
+class TargetResult(BaseModel):
+    target: str
+    outcome: Literal["evidence_found", "insufficient_evidence"]
+    evidence: list[EvidenceItem] = []
+
+
+class ResearchResult(BaseModel):
+    skipped: bool = False
+    reason: str = ""
+    targets: list[TargetResult] = []
+    warnings: list[str] = []

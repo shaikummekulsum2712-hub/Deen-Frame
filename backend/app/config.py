@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # free key from console.groq.com; model names change, so it is a setting, not hard-coded
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
+    # how text is turned into search vectors: "fastembed" (real, local, free) or "hash" (tests only).
+    # Loading the data and searching it MUST use the same one.
+    embed_provider: str = "fastembed"
 
 
 settings = Settings()

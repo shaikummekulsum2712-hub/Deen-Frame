@@ -42,7 +42,7 @@ graph (`graph.py`) wires them together, stops the run if a step fails, and recor
 trace (time, model, tokens, retries, errors) for every step.
 
 Done so far: ingest (read video, extract audio) -> transcribe -> analyse (topic, claims,
-suggested output types). The run then stops at the human-review checkpoint.
+suggested output types) -> human-review checkpoint -> research (Quran + hadith evidence).
 
 ```powershell
 cd backend
@@ -67,6 +67,45 @@ How the LLM layer stays reliable (`engine/llm.py`):
   and jitter. Bad API keys fail immediately.
 - The LLM never sets timestamps; our code matches quotes to transcript segments.
 
+## Load the Quran and hadith (once, before research works)
+
+Research looks things up in two tables (`quran_ayahs`, `hadiths`) in Supabase. The verse and
+hadith text always comes from these rows, never from the LLM.
+
+```powershell
+cd backend
+# 1. Supabase SQL editor: run db/enable_pgvector.sql (once)
+# 2. Quran: download two files from tanzil.net/download by hand
+#    (Uthmani Arabic text, and English "Saheeh International", plain text, pipe format)
+python -m loaders.load_quran --quran quran-uthmani.txt --translation en.sahih.txt
+# 3. Hadith (Bukhari + Muslim) downloads itself into storage/data_cache/
+python -m loaders.load_hadith
+# 4. Supabase SQL editor: run db/create_evidence_indexes.sql (once, after loading)
+```
+
+Notes:
+- Use the same `EMBED_PROVIDER` (default `fastembed`, free, runs on CPU) for loading and
+  searching, otherwise searches return nonsense.
+- Credits to show on screen / in the description: Quran translation "Saheeh International"
+  (via Tanzil), hadith English by Muhsin Khan (Bukhari) and Abdul Hamid Siddiqui (Muslim).
+  Show short quotes only and never publish the data files. `storage/` is git-ignored.
+- The dataset has no hadith grades, so none are shown (we never invent them). There is also
+  no tafsir loaded yet, and results say so.
+
+## Research in two rounds
+
+```powershell
+# round 1: transcribe + analyse, then stop so you can review
+python -m engine.run clip.mp4 --asr faster-whisper --llm groq
+# round 2: pick the output type, research the claims
+python -m engine.run clip.mp4 --llm groq --resume --output-type fact_check
+```
+
+Research picks what to look up using tool calling (search_quran, get_ayah, search_hadith,
+get_hadith; max 4 calls per claim), then judges the evidence it actually retrieved. It cannot
+cite an id it did not retrieve. Summary/commentary outputs skip research, and the skip shows
+in the trace. Results go to `research.json`.
+
 ## Run the tests
 
 ```powershell
@@ -74,12 +113,15 @@ cd backend
 pytest
 ```
 
-The tests use an in-memory SQLite database, so they never touch Supabase.
+The tests use an in-memory SQLite database, so they never touch Supabase. The vector-search
+tests are skipped unless `TEST_PG_URL` points at a THROWAWAY Postgres with pgvector (those
+tests drop and recreate the evidence tables, so never point it at Supabase).
 
 ## Folder layout
 
 ```
 backend/    FastAPI app (flat on purpose: config, database, models, schemas, routes)
+backend/loaders/  Quran + hadith loaders
 db/         SQL to run once in Supabase
 ```
 

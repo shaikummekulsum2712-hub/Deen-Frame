@@ -1,6 +1,7 @@
-# WHAT: Everything about talking to an LLM: choosing the provider (mock or Groq), and
-#       call_structured(), which asks for JSON that matches a Pydantic schema and does
-#       generate -> validate -> repair, with retries for temporary API failures.
+# WHAT: Everything about talking to an LLM: choosing the provider (mock or Groq),
+#       call_structured() (JSON that matches a Pydantic schema, with generate -> validate
+#       -> repair), and invoke_with_retries() (backoff for temporary API failures).
+#       Llm.chat is for JSON answers; Llm.raw is the plain model used for tool calling.
 # WHY:  Two different problems need two different loops (lessons 2.4 and 2.9):
 #         1. The model's ANSWER can be wrong or malformed -> validate, then ask it to fix it.
 #         2. The API CALL can fail (rate limit, network) -> wait and retry, but never retry
@@ -9,15 +10,17 @@
 #       JSON syntax). call_structured() then checks the JSON against the schema AND an
 #       optional meaning-check function. If either fails, it sends the error back to the
 #       model and tries again, up to max_repairs times. Needs GROQ_API_KEY in .env.
-#       The "mock" provider returns a fixed answer so the whole flow runs offline.
+#       The "mock" provider is a small rule-based fake (MockChat) so the whole flow, even
+#       tool calling, runs offline and in tests.
 
+import json
 import random
+import re
 import time
 from dataclasses import dataclass
 
 from langchain_core.exceptions import OutputParserException
-from langchain_core.language_models.fake_chat_models import FakeListChatModel
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.output_parsers import PydanticOutputParser
 
 from app.config import settings
@@ -46,13 +49,52 @@ RETRY_ERROR_NAMES = {"APIConnectionError", "APITimeoutError", "Timeout", "Connec
 
 @dataclass
 class Llm:
-    chat: object  # anything with .invoke(messages)
+    chat: object  # anything with .invoke(messages); answers in JSON (used by call_structured)
     name: str  # shown in the trace
+    raw: object = None  # the plain model, used for tool calling (it needs .bind_tools)
+
+
+def _usage(messages, content: str) -> dict:
+    # rough token counts so the mock shows realistic numbers in the trace
+    tokens_in = sum(len(str(m.content)) for m in messages) // 4
+    return {"input_tokens": tokens_in, "output_tokens": len(content) // 4 + 1, "total_tokens": tokens_in + len(content) // 4 + 1}
+
+
+class MockChat:
+    """A rule-based stand-in for an LLM. Each prompt starts with 'TASK: ...' and the mock
+    answers according to that task. It is not smart, it just lets the flow run offline."""
+
+    def bind_tools(self, tools):
+        return self
+
+    def invoke(self, messages):
+        system = str(messages[0].content)
+        calls = []
+        if "TASK: GATHER" in system:
+            content = "Enough evidence gathered."
+            if not any(isinstance(m, ToolMessage) for m in messages):
+                target = str(messages[1].content).split("about:", 1)[-1].strip()
+                content = ""
+                calls = [
+                    {"name": "search_quran", "args": {"topic": target}, "id": "mock_call_1"},
+                    {"name": "search_hadith", "args": {"topic": target, "collection": "any"}, "id": "mock_call_2"},
+                ]
+        elif "TASK: ASSESS" in system:
+            ids = re.findall(r"\[((?:quran|hadith):[^\]]+)\]", str(messages[-1].content))
+            items = [
+                {"evidence_id": i, "stance": "relevant_context",
+                 "relevance_note": "Mock assessment: retrieved because its meaning matches the topic."}
+                for i in ids
+            ]
+            content = json.dumps({"items": items})
+        else:
+            content = MOCK_ANALYSIS
+        return AIMessage(content=content, tool_calls=calls, usage_metadata=_usage(messages, content))
 
 
 def get_llm(provider: str) -> Llm:
     if provider == "mock":
-        return Llm(chat=FakeListChatModel(responses=[MOCK_ANALYSIS]), name="mock")
+        return Llm(chat=MockChat(), name="mock", raw=MockChat())
     if provider == "groq":
         if not settings.groq_api_key:
             raise EngineError("GROQ_API_KEY is not set. Add it to backend/.env (free key from console.groq.com).")
@@ -63,7 +105,11 @@ def get_llm(provider: str) -> Llm:
             model=settings.groq_model, api_key=settings.groq_api_key,
             temperature=0.2, timeout=60, max_retries=0,
         )
-        return Llm(chat=chat.bind(response_format={"type": "json_object"}), name=f"groq:{settings.groq_model}")
+        return Llm(
+            chat=chat.bind(response_format={"type": "json_object"}),  # JSON mode for structured answers
+            name=f"groq:{settings.groq_model}",
+            raw=chat,  # no JSON mode here: tool calling and JSON mode do not mix
+        )
     raise EngineError(f"Unknown LLM provider: {provider}")
 
 
@@ -78,7 +124,7 @@ def _friendly_api_error(e: Exception) -> str:
     return f"The LLM call failed: {type(e).__name__}: {str(e)[:200]}"
 
 
-def _invoke_with_retries(chat, messages, info, max_retries, base_delay, sleep):
+def invoke_with_retries(chat, messages, info, max_retries, base_delay, sleep):
     for n in range(max_retries + 1):
         try:
             reply = chat.invoke(messages)
@@ -108,7 +154,7 @@ def call_structured(llm, schema, system, user, check=None,
     last_problem = ""
     for attempt in range(max_repairs + 1):
         info["attempts"] = attempt + 1
-        reply = _invoke_with_retries(llm.chat, messages, info, max_retries, base_delay, sleep)
+        reply = invoke_with_retries(llm.chat, messages, info, max_retries, base_delay, sleep)
         text = reply.content
         try:
             result = parser.parse(text)  # syntax + schema check

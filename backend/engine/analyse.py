@@ -16,7 +16,8 @@ import re
 from engine.llm import call_structured
 from engine.schemas import Analysis, Transcript
 
-SYSTEM = """You analyse a transcript of a short video clip.
+SYSTEM = """TASK: ANALYSE
+You analyse a transcript of a short video clip.
 Rules:
 - Be neutral. Do NOT assume the speaker is wrong or right.
 - Do not treat every sentence as a claim. Separate factual claims from opinions and questions.

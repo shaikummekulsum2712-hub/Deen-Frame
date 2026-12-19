@@ -23,6 +23,7 @@ def traced(name: str):
             entry = {
                 "step": name, "status": "ok", "seconds": 0.0, "model": None,
                 "tokens_in": 0, "tokens_out": 0, "attempts": 1, "retries": 0, "error": None,
+                "tool_calls": [],
             }
             start = time.perf_counter()
             try:
@@ -54,6 +55,10 @@ def format_trace(trace: list[dict]) -> str:
         )
         if t["retries"]:
             lines.append(f"{'':<12}(retried {t['retries']}x after temporary API errors)")
+        for c in t.get("tool_calls", []):
+            args = ", ".join(f"{k}={v!r}" for k, v in c["args"].items())
+            result = f"{c['results']} results" if c["ok"] else "REFUSED"
+            lines.append(f"{'':<12}tool {c['tool']}({args[:60]}) -> {result}, {c['seconds']:.2f}s")
         if t["error"]:
             lines.append(f"{'':<12}error: {t['error']}")
     total_s = sum(t["seconds"] for t in trace)
