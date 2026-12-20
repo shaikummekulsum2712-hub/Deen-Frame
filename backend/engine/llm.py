@@ -171,11 +171,18 @@ def _friendly_api_error(e: Exception) -> str:
     return f"The LLM call failed: {type(e).__name__}: {str(e)[:200]}"
 
 
+class JsonModeFailed(EngineError):
+    """Groq's JSON mode refused to return the model's own answer because it was not valid JSON.
+    This is the model's slip, not our request's fault, so it is worth trying again."""
+
+
 def invoke_with_retries(chat, messages, info, max_retries, base_delay, sleep):
     for n in range(max_retries + 1):
         try:
             reply = chat.invoke(messages)
         except Exception as e:
+            if getattr(e, "status_code", None) == 400 and "json_validate_failed" in str(e):
+                raise JsonModeFailed(f"Groq JSON mode rejected the model's output: {str(e)[:300]}")
             retryable = getattr(e, "status_code", None) in RETRY_STATUS or type(e).__name__ in RETRY_ERROR_NAMES
             if not retryable or n == max_retries:
                 raise EngineError(_friendly_api_error(e))
@@ -199,9 +206,18 @@ def call_structured(llm, schema, system, user, check=None,
     ]
     info = {"model": llm.name, "tokens_in": 0, "tokens_out": 0, "attempts": 0, "retries": 0}
     last_problem = ""
+    model = llm.chat
     for attempt in range(max_repairs + 1):
         info["attempts"] = attempt + 1
-        reply = invoke_with_retries(llm.chat, messages, info, max_retries, base_delay, sleep)
+        try:
+            reply = invoke_with_retries(model, messages, info, max_retries, base_delay, sleep)
+        except JsonModeFailed as e:
+            # JSON mode is strict and sometimes trips on the model's own output. Switch to the
+            # plain model for the next try: the parser can pull the JSON out of normal text.
+            last_problem = str(e)
+            model = llm.raw or llm.chat
+            messages.append(HumanMessage(content="Return ONLY one valid JSON object, no other text."))
+            continue
         text = reply.content
         try:
             result = parser.parse(text)  # syntax + schema check

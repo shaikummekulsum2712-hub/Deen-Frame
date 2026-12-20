@@ -281,3 +281,31 @@ def test_rewrite_needs_saved_work(tmp_path, db):
         run_pipeline(clip, tmp_path / "runs", rewrite=True)
     with pytest.raises(EngineError, match="Nothing to resume"):
         run_pipeline(clip, tmp_path / "runs", output_type="summary", rewrite=True)
+
+
+# ---- Groq JSON mode slips ----------------------------------------------------------------
+
+
+class FakeJsonModeError(Exception):
+    status_code = 400
+
+    def __str__(self):
+        return "Error code: 400 - json_validate_failed: Failed to validate JSON"
+
+
+def test_json_mode_failure_is_retried_in_plain_mode():
+    from engine.analyse import analyse
+    from tests.test_engine_llm import transcript
+
+    llm, chat = llm_with(ANALYSE=[FakeJsonModeError()])
+    analysis, info = analyse(transcript(), llm)
+    assert analysis.main_topic and info["attempts"] == 2
+
+
+def test_json_mode_failure_every_time_gives_a_clear_error():
+    from engine.analyse import analyse
+    from tests.test_engine_llm import transcript
+
+    llm, _ = llm_with(ANALYSE=[FakeJsonModeError()] * 5)
+    with pytest.raises(EngineError, match="valid answer"):
+        analyse(transcript(), llm)
