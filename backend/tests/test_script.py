@@ -309,3 +309,68 @@ def test_json_mode_failure_every_time_gives_a_clear_error():
     llm, _ = llm_with(ANALYSE=[FakeJsonModeError()] * 5)
     with pytest.raises(EngineError, match="valid answer"):
         analyse(transcript(), llm)
+
+
+# ---- rate limits ------------------------------------------------------------------------
+
+from langchain_core.messages import HumanMessage  # noqa: E402
+from engine.llm import FallbackChat, invoke_with_retries, is_daily_limit, retry_after_seconds  # noqa: E402
+
+
+class Fake429(Exception):
+    status_code = 429
+
+    def __init__(self, text):
+        self.text = text
+
+    def __str__(self):
+        return self.text
+
+
+MINUTE = "Rate limit reached for model x on tokens per minute (TPM): Limit 12000, Used 11000. Please try again in 7.5s."
+DAILY = "Rate limit reached for model x on tokens per day (TPD): Limit 100000, Used 99900. Please try again in 23m30.5s."
+
+
+def test_wait_time_parsing():
+    assert retry_after_seconds(Fake429(MINUTE)) == 7.5
+    assert retry_after_seconds(Fake429(DAILY)) == 23 * 60 + 30.5
+    assert retry_after_seconds(Fake429("try again in 1h2m3s")) == 3723
+    assert retry_after_seconds(Fake429("try again in 500ms")) == 0.5
+    assert retry_after_seconds(Fake429("nothing useful")) is None
+    assert is_daily_limit(Fake429(DAILY)) and not is_daily_limit(Fake429(MINUTE))
+
+
+class Flaky:
+    def __init__(self, errors):
+        self.errors, self.calls = list(errors), 0
+
+    def invoke(self, messages):
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return AIMessage(content="ok")
+
+
+def test_per_minute_limit_waits_as_long_as_the_server_says():
+    sleeps, info = [], {"retries": 0, "tokens_in": 0, "tokens_out": 0}
+    chat = Flaky([Fake429(MINUTE)])
+    reply = invoke_with_retries(chat, [HumanMessage(content="x")], info, 3, 1.0, sleeps.append)
+    assert reply.content == "ok" and sleeps == [8.0] and info["retries"] == 1
+
+
+def test_daily_limit_fails_fast_with_the_real_reason():
+    sleeps, info = [], {"retries": 0, "tokens_in": 0, "tokens_out": 0}
+    chat = Flaky([Fake429(DAILY)] * 3)
+    with pytest.raises(EngineError, match="DAILY.*23 min"):
+        invoke_with_retries(chat, [HumanMessage(content="x")], info, 3, 1.0, sleeps.append)
+    assert chat.calls == 1 and sleeps == []  # no pointless waiting
+
+
+def test_fallback_model_takes_over_when_the_daily_limit_is_hit():
+    main, small = Flaky([Fake429(DAILY)] * 5), Flaky([])
+    chat = FallbackChat(main, small, "small-model")
+    info = {"retries": 0, "tokens_in": 0, "tokens_out": 0, "model": "big"}
+    reply = invoke_with_retries(chat, [HumanMessage(content="x")], info, 3, 1.0, lambda s: None)
+    assert reply.content == "ok" and info["model"] == "groq:small-model (fallback)"
+    invoke_with_retries(chat, [HumanMessage(content="x")], info, 3, 1.0, lambda s: None)
+    assert main.calls == 1  # after the first failure the main model is not tried again

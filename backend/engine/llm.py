@@ -151,10 +151,20 @@ def get_llm(provider: str) -> Llm:
             model=settings.groq_model, api_key=settings.groq_api_key,
             temperature=0.7, timeout=60, max_retries=0,
         )
+        raw, json_chat = chat, chat.bind(response_format={"type": "json_object"})  # JSON mode for structured answers
+        if settings.groq_fallback_model:
+            def small(temperature):
+                return ChatGroq(model=settings.groq_fallback_model, api_key=settings.groq_api_key,
+                                temperature=temperature, timeout=60, max_retries=0)
+            name = settings.groq_fallback_model
+            small_chat = small(0.2)
+            raw = FallbackChat(chat, small_chat, name)
+            json_chat = FallbackChat(json_chat, small_chat.bind(response_format={"type": "json_object"}), name)
+            writer = FallbackChat(writer, small(0.7), name)
         return Llm(
-            chat=chat.bind(response_format={"type": "json_object"}),  # JSON mode for structured answers
+            chat=json_chat,
             name=f"groq:{settings.groq_model}",
-            raw=chat,  # no JSON mode here: tool calling and JSON mode do not mix
+            raw=raw,  # no JSON mode here: tool calling and JSON mode do not mix
             writer=writer,
         )
     raise EngineError(f"Unknown LLM provider: {provider}")
@@ -165,10 +175,69 @@ def _friendly_api_error(e: Exception) -> str:
     if status in (401, 403):
         return "The API key was rejected. Check GROQ_API_KEY in backend/.env."
     if status == 429:
-        return "The free-tier rate limit is still being hit after retries. Wait a minute and run again."
+        wait = retry_after_seconds(e)
+        when = f" Groq says to try again in about {int(wait // 60)} min {int(wait % 60)} s." if wait else ""
+        kind = "DAILY" if is_daily_limit(e) else "per-minute"
+        return f"Groq {kind} free-tier rate limit reached.{when} Groq's message: {str(e)[:300]}"
     if status == 400:
         return f"The API rejected the request (bad request): {str(e)[:200]}"
     return f"The LLM call failed: {type(e).__name__}: {str(e)[:200]}"
+
+
+MAX_WAIT_SECONDS = 70  # a per-minute limit clears within about a minute; longer than this is not worth waiting for
+
+
+def retry_after_seconds(e: Exception) -> float | None:
+    """How long Groq says to wait: the Retry-After header, else 'try again in 7.5s' / '2m30s' in the message."""
+    headers = getattr(getattr(e, "response", None), "headers", None) or {}
+    try:
+        if headers.get("retry-after"):
+            return float(headers["retry-after"])
+    except (TypeError, ValueError):
+        pass
+    m = re.search(r"try again in ([0-9a-z.]+)", str(e))
+    if not m:
+        return None
+    units = {"ms": 0.001, "s": 1, "m": 60, "h": 3600}
+    parts = re.findall(r"(\d+(?:\.\d+)?)(ms|h|m|s)", m.group(1))
+    return sum(float(n) * units[u] for n, u in parts) if parts else None
+
+
+def is_daily_limit(e: Exception) -> bool:
+    text = str(e).lower()
+    return getattr(e, "status_code", None) == 429 and ("per day" in text or "(tpd)" in text or "(rpd)" in text)
+
+
+class FallbackChat:
+    """Wraps a main model and a smaller one. When the main model's DAILY free budget is used up,
+    waiting does not help, so the same request goes to the smaller model for the rest of the run.
+    It behaves like a normal chat model (invoke, bind, bind_tools) so the rest of the code does not care."""
+
+    def __init__(self, primary, secondary, fallback_name: str):
+        self.primary, self.secondary, self.fallback_name = primary, secondary, fallback_name
+        self.used_fallback = False
+
+    def invoke(self, messages):
+        if not self.used_fallback:
+            try:
+                return self.primary.invoke(messages)
+            except Exception as e:
+                if not is_daily_limit(e):
+                    raise
+                self.used_fallback = True  # stay on the smaller model from now on
+        return self.secondary.invoke(messages)
+
+    def _wrap(self, method: str, *args, **kwargs):
+        wrapped = FallbackChat(getattr(self.primary, method)(*args, **kwargs),
+                               getattr(self.secondary, method)(*args, **kwargs), self.fallback_name)
+        wrapped.used_fallback = self.used_fallback
+        return wrapped
+
+    def bind(self, **kwargs):
+        return self._wrap("bind", **kwargs)
+
+    def bind_tools(self, tools):
+        return self._wrap("bind_tools", tools)
 
 
 class JsonModeFailed(EngineError):
@@ -184,12 +253,20 @@ def invoke_with_retries(chat, messages, info, max_retries, base_delay, sleep):
             if getattr(e, "status_code", None) == 400 and "json_validate_failed" in str(e):
                 raise JsonModeFailed(f"Groq JSON mode rejected the model's output: {str(e)[:300]}")
             retryable = getattr(e, "status_code", None) in RETRY_STATUS or type(e).__name__ in RETRY_ERROR_NAMES
+            wait = retry_after_seconds(e) if getattr(e, "status_code", None) == 429 else None
+            if is_daily_limit(e) or (wait is not None and wait > MAX_WAIT_SECONDS):
+                retryable = False  # waiting a minute will not help, tell the truth instead
             if not retryable or n == max_retries:
                 raise EngineError(_friendly_api_error(e))
-            # exponential backoff (1s, 2s, 4s...) plus random jitter so retries don't line up
-            sleep(base_delay * 2**n + random.uniform(0, base_delay))
+            if wait is not None:
+                sleep(wait + 0.5)  # the server told us exactly how long: do that
+            else:
+                # exponential backoff (1s, 2s, 4s...) plus random jitter so retries don't line up
+                sleep(base_delay * 2**n + random.uniform(0, base_delay))
             info["retries"] += 1
             continue
+        if getattr(chat, "used_fallback", False):
+            info["model"] = f"groq:{chat.fallback_name} (fallback)"
         usage = getattr(reply, "usage_metadata", None) or {}
         info["tokens_in"] += usage.get("input_tokens", 0)
         info["tokens_out"] += usage.get("output_tokens", 0)

@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # free key from console.groq.com; model names change, so it is a setting, not hard-coded
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
+    # smaller Groq model with its own, bigger free budget; used when the main model's DAILY limit
+    # is used up. Lower quality, so the trace shows when it was used. Empty = never fall back.
+    groq_fallback_model: str = "llama-3.1-8b-instant"
     # how text is turned into search vectors: "fastembed" (real, local, free) or "hash" (tests only).
     # Loading the data and searching it MUST use the same one.
     embed_provider: str = "fastembed"

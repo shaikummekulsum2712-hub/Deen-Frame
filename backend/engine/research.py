@@ -137,7 +137,9 @@ def run_research(analysis: Analysis, output_type: str, domain: str, llm):
     if not needed:
         return ResearchResult(skipped=True, reason=reason), {"model": llm.name}
 
-    with ThreadPoolExecutor(max_workers=MAX_PARALLEL) as pool:
+    # the free Groq tier allows only a few thousand tokens per minute: parallel targets would hit it
+    workers = 1 if llm.name.startswith("groq") else MAX_PARALLEL
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         outcomes = list(pool.map(lambda t: research_target(llm, t), targets))  # keeps the order
 
     results = [r for r, _ in outcomes]
