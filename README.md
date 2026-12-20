@@ -18,7 +18,8 @@ deterministic software renders the video.
 Needs Python 3.11+ and a Supabase project.
 
 ```powershell
-# 1. in the Supabase SQL editor, run db/enable_pgvector.sql once
+# 1. The app enables pgvector on startup. If your database role cannot create
+#    extensions, run db/enable_pgvector.sql once in the Supabase SQL editor.
 
 # 2. set up Python (from backend/)
 cd backend
@@ -75,13 +76,21 @@ hadith text always comes from these rows, never from the LLM.
 
 ```powershell
 cd backend
-# 1. Supabase SQL editor: run db/enable_pgvector.sql (once)
-# 2. Quran: download two files from tanzil.net/download by hand
+# 1. Quran: download two files from tanzil.net/download by hand
 #    (Uthmani Arabic text, and English "Saheeh International", plain text, pipe format)
 python -m loaders.load_quran --quran quran-uthmani.txt --translation en.sahih.txt
-# 3. Hadith (Bukhari + Muslim) downloads itself into storage/data_cache/
+# 2. Hadith (Bukhari + Muslim) downloads itself into storage/data_cache/
 python -m loaders.load_hadith
-# 4. Supabase SQL editor: run db/create_evidence_indexes.sql (once, after loading)
+```
+
+The app and loaders enable pgvector, create the tables, and create the vector indexes
+automatically. If your database role cannot create extensions, run
+`db/enable_pgvector.sql` once in the Supabase SQL editor. Each loader prints the number
+of rows saved; the SQL below is an optional way to verify the counts directly in Supabase:
+
+```sql
+select count(*) from quran_ayahs; -- expect 6236
+select collection, count(*) from hadiths group by collection;
 ```
 
 Notes:

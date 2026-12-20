@@ -20,7 +20,7 @@ import json
 import urllib.request
 from pathlib import Path
 
-from app.database import Base, SessionLocal, engine
+from app.database import SessionLocal, engine, initialize_database
 from app.models import Hadith
 from engine.embed import embed_texts
 
@@ -69,7 +69,7 @@ def main():
     parser.add_argument("--batch", type=int, default=256)
     args = parser.parse_args()
 
-    Base.metadata.create_all(bind=engine)
+    initialize_database(engine)
     with SessionLocal() as db:
         db.query(Hadith).delete()
         db.commit()
@@ -82,7 +82,10 @@ def main():
                 db.add_all(Hadith(**r, embedding=v) for r, v in zip(chunk, vectors))
                 db.commit()
                 print(f"  loaded {min(i + args.batch, len(rows))}/{len(rows)}")
-    print("Done. Now run db/create_evidence_indexes.sql once in the Supabase SQL editor.")
+        for collection in COLLECTIONS:
+            count = db.query(Hadith).filter(Hadith.collection == collection).count()
+            print(f"Database contains {count} {collection} hadiths.")
+    print("Done.")
 
 
 if __name__ == "__main__":

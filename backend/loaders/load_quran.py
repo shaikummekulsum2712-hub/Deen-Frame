@@ -17,7 +17,7 @@ import argparse
 import re
 from pathlib import Path
 
-from app.database import Base, SessionLocal, engine
+from app.database import SessionLocal, engine, initialize_database
 from app.models import QuranAyah
 from engine.embed import embed_texts
 
@@ -60,7 +60,7 @@ def main():
     )
     print(f"Read {len(rows)} verses (the Quran has 6236, so this should say 6236).")
 
-    Base.metadata.create_all(bind=engine)
+    initialize_database(engine)
     with SessionLocal() as db:
         db.query(QuranAyah).delete()
         for i in range(0, len(rows), args.batch):
@@ -69,7 +69,8 @@ def main():
             db.add_all(QuranAyah(**r, embedding=v) for r, v in zip(chunk, vectors))
             db.commit()
             print(f"  loaded {min(i + args.batch, len(rows))}/{len(rows)}")
-    print("Done. Now run db/create_evidence_indexes.sql once in the Supabase SQL editor.")
+        print(f"Database now contains {db.query(QuranAyah).count()} quran_ayahs rows.")
+    print("Done.")
 
 
 if __name__ == "__main__":

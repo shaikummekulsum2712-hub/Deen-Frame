@@ -14,13 +14,13 @@ from sqlalchemy import text
 
 from app import models  # noqa: F401  (importing registers the tables on Base)
 from app.config import settings
-from app.database import Base, SessionLocal, engine
+from app.database import SessionLocal, initialize_database
 from app.routes_projects import router as projects_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
+    initialize_database()
     yield
 
 
