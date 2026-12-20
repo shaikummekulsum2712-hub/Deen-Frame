@@ -374,3 +374,23 @@ def test_fallback_model_takes_over_when_the_daily_limit_is_hit():
     assert reply.content == "ok" and info["model"] == "groq:small-model (fallback)"
     invoke_with_retries(chat, [HumanMessage(content="x")], info, 3, 1.0, lambda s: None)
     assert main.calls == 1  # after the first failure the main model is not tried again
+
+
+# ---- readable parse errors ----------------------------------------------------------------
+
+
+def test_repair_message_names_the_exact_field():
+    bad = json.loads(__import__("engine.llm", fromlist=["MOCK_ANALYSIS"]).MOCK_ANALYSIS)
+    bad["suggested_output_types"] = ["rebuttal"]  # not one of our output types
+    bad["claims"][0]["confidence"] = 1.7
+    llm, chat = llm_with(ANALYSE=[json.dumps(bad)])
+    from engine.analyse import analyse
+    from tests.test_engine_llm import transcript
+
+    seen = []
+    original = chat.invoke
+    chat.invoke = lambda messages: (seen.append(str(messages[-1].content)), original(messages))[1]
+    analysis, info = analyse(transcript(), llm)
+    assert info["attempts"] == 2
+    feedback = seen[1]  # what the model was told after its first answer
+    assert "suggested_output_types.0" in feedback and "claims.0.confidence" in feedback

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.output_parsers import PydanticOutputParser
+from pydantic import ValidationError
 
 from app.config import settings
 from engine.errors import EngineError
@@ -273,6 +274,23 @@ def invoke_with_retries(chat, messages, info, max_retries, base_delay, sleep):
         return reply
 
 
+def describe_problem(e: Exception) -> str:
+    """Turn a parse error into the short, specific reason: 'claims.0.confidence: Input should be
+    less than or equal to 1'. The default message is dominated by the model's own answer, which hides it."""
+    cause = e.__cause__ or e.__context__
+    if isinstance(cause, ValidationError):
+        parts = []
+        for err in cause.errors()[:6]:
+            where = ".".join(str(x) for x in err["loc"]) or "answer"
+            got = repr(err.get("input"))
+            parts.append(f"{where}: {err['msg']}" + (f" (you wrote {got[:60]})" if len(got) < 200 else ""))
+        return "; ".join(parts)
+    if isinstance(cause, json.JSONDecodeError):
+        return f"not valid JSON ({cause.msg} at character {cause.pos})"
+    text = str(e)
+    return text.rsplit("Got: ", 1)[-1][:400] if "Got: " in text else text[:400]
+
+
 def call_structured(llm, schema, system, user, check=None,
                     max_repairs=2, max_retries=3, base_delay=1.0, sleep=time.sleep):
     """Return (validated_object, info). Raises EngineError if it cannot get a valid answer."""
@@ -302,7 +320,7 @@ def call_structured(llm, schema, system, user, check=None,
                 check(result)  # meaning check, raises ValueError with a clear sentence
             return result, info
         except (OutputParserException, ValueError) as e:
-            last_problem = str(e)[:500]
+            last_problem = describe_problem(e)[:500]
             # repair: show the model its own answer and exactly what was wrong with it
             messages.append(AIMessage(content=text))
             messages.append(HumanMessage(

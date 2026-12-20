@@ -24,6 +24,11 @@ Rules:
 - Mark needs_research true ONLY for factual claims that could be checked against sources.
 - quoted_text must be copied EXACTLY from the transcript, word for word.
 - Leave start and end empty.
+- suggested_output_types may only contain values from this exact list: respectful_rebuttal,
+  fact_check, educational_explanation, myth_vs_fact, commentary, summary.
+- claim_type is exactly one of: factual, opinion, question. confidence is a number from 0 to 1
+  (for example 0.8, never 80). needs_research is true or false.
+- List at most 6 claims, the most important ones.
 - Suggest output types that fit the content (a summary or educational explanation is often
   better than a rebuttal).
 Domain: {domain}"""
