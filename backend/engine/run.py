@@ -30,8 +30,8 @@ def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock
     valid_types = [t.value for t in OutputType]
     if output_type and output_type not in valid_types:
         raise EngineError(f"Unknown output type '{output_type}'. Choose one of: {', '.join(valid_types)}")
-    clip = Path(clip)
-    run_dir = Path(out_root) / clip.stem
+    clip = Path(clip).resolve()
+    run_dir = (Path(out_root) / clip.stem).resolve()
     state = {"clip": str(clip), "run_dir": str(run_dir)}
     old_trace = []
     if rewrite:  # redo only the script: reuse everything saved before it

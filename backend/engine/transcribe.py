@@ -9,6 +9,7 @@
 #       ASR is never perfect (Arabic words, names, noise), so the transcript is saved as
 #       a file the user can edit before anything depends on it.
 
+import sys
 from pathlib import Path
 
 from engine.media import EngineError
@@ -32,8 +33,19 @@ def _faster_whisper(audio: Path, model_size: str) -> Transcript:
         raise EngineError(
             "faster-whisper is not installed. Run: pip install -r requirements-engine.txt"
         )
-    # device="auto" uses the GPU if available, otherwise CPU. int8 keeps memory low.
-    model = WhisperModel(model_size, device="auto", compute_type="int8")
+    try:
+        return _transcribe_with_device(
+            audio, model_size, WhisperModel, device="cuda", compute_type="int8_float16"
+        )
+    except RuntimeError as exc:
+        print(f"GPU transcription failed; falling back to CPU: {exc}", file=sys.stderr)
+        return _transcribe_with_device(
+            audio, model_size, WhisperModel, device="cpu", compute_type="int8"
+        )
+
+
+def _transcribe_with_device(audio, model_size, whisper_model, device, compute_type):
+    model = whisper_model(model_size, device=device, compute_type=compute_type)
     raw_segments, info = model.transcribe(str(audio), beam_size=5, vad_filter=True)
     segments = [
         Segment(start=round(s.start, 2), end=round(s.end, 2), text=s.text.strip())

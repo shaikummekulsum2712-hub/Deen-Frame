@@ -90,7 +90,9 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
     @traced("transcribe")
     def transcribe_step(state: State):
         transcript = transcribe(Path(state["audio"]), provider=asr)
-        (Path(state["run_dir"]) / "transcript.json").write_text(transcript.model_dump_json(indent=2))
+        run_dir = Path(state["run_dir"])
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "transcript.json").write_text(transcript.model_dump_json(indent=2))
         return {"transcript": transcript.model_dump(), "_info": {"model": asr}}
 
     @traced("analyse")

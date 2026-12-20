@@ -7,12 +7,15 @@
 #       Run with:  pytest
 
 import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from engine.media import EngineError, extract_audio, probe
 from engine.run import run_pipeline
-from engine.transcribe import transcribe
+from engine.transcribe import _faster_whisper, transcribe
 
 
 def make_clip(path, with_audio=True):
@@ -73,6 +76,33 @@ def test_mock_transcript_shape(tmp_path):
     assert t.full_text.startswith("Some people say")
 
 
+def test_faster_whisper_falls_back_when_gpu_fails_during_transcription(monkeypatch, tmp_path, capsys):
+    devices = []
+
+    class FakeWhisperModel:
+        def __init__(self, model_size, device, compute_type):
+            devices.append(device)
+            self.device = device
+
+        def transcribe(self, audio, beam_size, vad_filter):
+            def segments():
+                if self.device == "cuda":
+                    raise RuntimeError("Library cublas64_12.dll is not found")
+                yield SimpleNamespace(start=0, end=1, text=" CPU transcript ")
+
+            return segments(), SimpleNamespace(language="en")
+
+    monkeypatch.setitem(
+        sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeWhisperModel)
+    )
+
+    result = _faster_whisper(tmp_path / "audio.wav", "small")
+
+    assert devices == ["cuda", "cpu"]
+    assert result.full_text == "CPU transcript"
+    assert "falling back to CPU" in capsys.readouterr().err
+
+
 def test_unknown_provider_is_a_clear_error(tmp_path):
     with pytest.raises(EngineError, match="Unknown"):
         transcribe(tmp_path / "x.wav", provider="nope")
@@ -80,6 +110,7 @@ def test_unknown_provider_is_a_clear_error(tmp_path):
 
 def test_full_run_writes_all_files(clip, tmp_path):
     final = run_pipeline(clip, tmp_path / "runs", asr="mock", llm="mock")
-    run_dir = tmp_path / "runs" / "sample"
+    run_dir = Path(final["run_dir"])
+    assert run_dir.is_absolute()
     for name in ("info.json", "audio.wav", "transcript.json", "analysis.json", "trace.json"):
         assert (run_dir / name).exists()
