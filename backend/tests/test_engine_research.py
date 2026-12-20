@@ -278,12 +278,12 @@ def test_stops_at_the_checkpoint_then_resumes_without_redoing_work(db, tmp_path)
 
     second = run_pipeline(clip, tmp_path / "runs", output_type="educational_explanation", resume=True)
     steps = [t["step"] for t in second["trace"]]
-    assert steps == ["ingest", "transcribe", "analyse", "research"]  # old steps kept, only research added
+    assert steps == ["ingest", "transcribe", "analyse", "research", "playbooks", "script"]  # old steps kept
     research = second["research"]
     assert not research["skipped"] and research["targets"][0]["outcome"] == "evidence_found"
     saved = json.loads((tmp_path / "runs" / "talk" / "research.json").read_text())
     assert saved["targets"][0]["evidence"][0]["id"].startswith(("quran:", "hadith:"))
-    research_entry = second["trace"][-1]
+    research_entry = second["trace"][3]
     assert research_entry["tool_calls"] and research_entry["tokens_in"] > 0
 
 
@@ -292,7 +292,7 @@ def test_summary_skips_research_and_says_why(db, tmp_path):
     run_pipeline(clip, tmp_path / "runs")
     final = run_pipeline(clip, tmp_path / "runs", output_type="summary", resume=True)
     assert final["research"]["skipped"] and "does not need research" in final["research"]["reason"]
-    assert final["trace"][-1]["status"] == "skipped"
+    assert [t["status"] for t in final["trace"] if t["step"] == "research"] == ["skipped"]
 
 
 def test_resume_without_saved_files_is_a_clear_error(tmp_path):

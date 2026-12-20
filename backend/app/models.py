@@ -1,5 +1,6 @@
 # WHAT: The database table definitions: projects, plus the two evidence tables
-#       (quran_ayahs and hadiths) that the research step searches.
+#       (quran_ayahs and hadiths) that the research step searches, and the playbooks table
+#       (how good videos answer a type of question).
 # WHY:  The Project is the root of everything else (media, transcript, scripts, renders
 #       will all point back to a project id in later phases).
 # HOW:  Each class is a table, each Column a field. output_spec is stored as JSON
@@ -83,3 +84,18 @@ class Hadith(Base):
     # never make one up.
     grades: Mapped[list] = mapped_column(JsonType, default=list)
     embedding: Mapped[list | None] = mapped_column(EmbeddingType, nullable=True)
+
+
+class PlaybookRow(Base):
+    """A saved playbook: the distilled structure of how a good video answers one type of
+    question. Small table (dozens of rows), so it is searched in Python, no vector index."""
+
+    __tablename__ = "playbooks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    question_type: Mapped[str] = mapped_column(String(60))
+    title: Mapped[str] = mapped_column(String(200))
+    source_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    playbook: Mapped[dict] = mapped_column(JsonType)  # the validated Playbook as JSON
+    embedding: Mapped[list | None] = mapped_column(JsonType, nullable=True)  # list of 384 floats
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)

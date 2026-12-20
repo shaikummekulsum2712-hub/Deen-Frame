@@ -7,10 +7,12 @@
 #                  -> ingest, transcribe, analyse, then STOPS so you can review analysis.json
 #         round 2: python -m engine.run clip.mp4 --resume --output-type educational_explanation
 #                  -> loads the saved transcript + analysis (nothing is redone) and
-#                     continues with research.
+#                     continues with research, playbooks and script (a draft to review).
+#         redo : python -m engine.run clip.mp4 --rewrite --output-type myth_vs_fact
+#                  -> reuses the saved research and only writes the script again.
 # HOW:  --asr mock|faster-whisper   --llm mock|groq   --domain islamic
 #       Output goes to storage/runs/<clip name>/ : info.json, audio.wav, transcript.json,
-#       analysis.json, research.json, trace.json (a resumed run adds to the old trace).
+#       analysis.json, research.json, script.json, script.txt, trace.json (a resumed run adds to the old trace).
 
 import argparse
 import json
@@ -23,7 +25,8 @@ from engine.trace import format_trace
 
 
 def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock",
-                 domain: str = "islamic", output_type: str | None = None, resume: bool = False) -> dict:
+                 domain: str = "islamic", output_type: str | None = None, resume: bool = False,
+                 rewrite: bool = False, target_seconds: int = 75) -> dict:
     valid_types = [t.value for t in OutputType]
     if output_type and output_type not in valid_types:
         raise EngineError(f"Unknown output type '{output_type}'. Choose one of: {', '.join(valid_types)}")
@@ -31,12 +34,22 @@ def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock
     run_dir = Path(out_root) / clip.stem
     state = {"clip": str(clip), "run_dir": str(run_dir)}
     old_trace = []
+    if rewrite:  # redo only the script: reuse everything saved before it
+        resume = True
+        if not output_type:
+            raise EngineError("--rewrite needs --output-type, the same one used for the research.")
+    state["target_seconds"] = target_seconds
     if resume:
         for key in ("transcript", "analysis"):
             path = run_dir / f"{key}.json"
             if not path.exists():
                 raise EngineError(f"Nothing to resume: {path} is missing. Run the clip once without --resume first.")
             state[key] = json.loads(path.read_text(encoding="utf-8"))
+        if rewrite:
+            research_path = run_dir / "research.json"
+            if not research_path.exists():
+                raise EngineError(f"Nothing to rewrite: {research_path} is missing. Run once with --resume --output-type first.")
+            state["research"] = json.loads(research_path.read_text(encoding="utf-8"))
         trace_path = run_dir / "trace.json"
         old_trace = json.loads(trace_path.read_text()) if trace_path.exists() else []
     if output_type:
@@ -65,6 +78,13 @@ def print_research(research: dict):
         print(f"\nNote: {w}")
 
 
+def print_script(script: dict):
+    from engine.schemas import Script
+    from engine.script import format_script
+
+    print("\n" + format_script(Script(**script)))
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run the Deen Frame engine on a clip")
     parser.add_argument("clip", type=Path)
@@ -73,20 +93,26 @@ def main():
     parser.add_argument("--domain", default="islamic")
     parser.add_argument("--output-type", default=None, help="chosen after reviewing the analysis")
     parser.add_argument("--resume", action="store_true", help="reuse the saved transcript and analysis")
+    parser.add_argument("--rewrite", action="store_true", help="redo only the script (reuses saved research)")
+    parser.add_argument("--seconds", type=int, default=75, help="target video length in seconds")
     parser.add_argument("--out", type=Path, default=Path("../storage/runs"))
     args = parser.parse_args()
     try:
-        final = run_pipeline(args.clip, args.out, args.asr, args.llm, args.domain, args.output_type, args.resume)
+        final = run_pipeline(args.clip, args.out, args.asr, args.llm, args.domain, args.output_type, args.resume,
+                             args.rewrite, args.seconds)
     except EngineError as e:
         print(f"Error: {e}")
         raise SystemExit(1)
     print(format_trace(final["trace"]))
     if final.get("error"):
         raise SystemExit(1)
-    if final.get("research"):
+    if final.get("script"):
         print_research(final["research"])
-        print(f"\nFiles are in {final['run_dir']}")
-        print("Next: script writing (coming next).")
+        print_script(final["script"])
+        print(f"\nFiles are in {final['run_dir']} (edit script.txt / script.json, or re-run with --rewrite)")
+        print("Next: voice (coming next).")
+    elif final.get("research"):
+        print_research(final["research"])
     else:
         print(f"\nTopic: {final['analysis']['main_topic']}")
         print(f"Files are in {final['run_dir']}")

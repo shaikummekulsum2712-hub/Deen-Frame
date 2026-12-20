@@ -42,7 +42,8 @@ graph (`graph.py`) wires them together, stops the run if a step fails, and recor
 trace (time, model, tokens, retries, errors) for every step.
 
 Done so far: ingest (read video, extract audio) -> transcribe -> analyse (topic, claims,
-suggested output types) -> human-review checkpoint -> research (Quran + hadith evidence).
+suggested output types) -> human-review checkpoint -> research (Quran + hadith evidence)
+-> playbooks (how good videos answer this kind of question) -> script (a draft to review).
 
 ```powershell
 cd backend
@@ -105,6 +106,45 @@ Research picks what to look up using tool calling (search_quran, get_ayah, searc
 get_hadith; max 4 calls per claim), then judges the evidence it actually retrieved. It cannot
 cite an id it did not retrieve. Summary/commentary outputs skip research, and the skip shows
 in the trace. Results go to `research.json`.
+
+## Playbooks and the script step
+
+A playbook is how a good video answers one TYPE of question: which hidden assumptions it
+attacks, what it honestly concedes, which analogies it uses, how it opens and closes.
+
+```powershell
+cd backend
+python -m loaders.seed_playbooks                       # 4 starter playbooks (once)
+pip install -r requirements-engine.txt                 # includes youtube-transcript-api
+python -m loaders.add_playbook "https://youtu.be/..." --llm groq   # learn from a video you like
+python -m loaders.add_playbook captions.txt --llm groq             # or from a saved transcript
+python -m loaders.add_playbook --list
+```
+
+- The tool reads the captions, an LLM distils the MOVES in fresh words, code rejects any run
+  of 8+ copied words, you see it and say yes or no before it is saved.
+- If YouTube blocks the captions, save the transcript to a .txt/.srt/.vtt file and pass that.
+- A playbook's factual claims are stored for checking only. They are never used as facts.
+- No matching playbook (score under `MIN_SCORE` in `engine/playbooks.py`, a starting guess to
+  tune) means the general structure is used, and the script says so.
+
+The script step (`engine/script.py`) does four things, each with its own check:
+1. PLAN: verdict, hook and 3-6 points labelled fact / reasoning / belief / concession. A fact
+   must cite evidence that research retrieved. Reasoning may add no numbers or new facts.
+2. WRITE: spoken text in a confident explainer voice (`engine/style.py`). Verses are only
+   requested with a `[SHOW quran:2:256]` line, and code rejects any verse or hadith wording
+   the model types itself. The video reads the database translation.
+3. POLISH: a second pass for the ear. If it fails the first draft is kept and flagged.
+4. AUDIT: an LLM lists sentences that state a fact nobody sourced. They land in
+   `needs_review` for you. They do not block the run.
+
+```powershell
+python -m engine.run clip.mp4 --llm groq --resume --output-type myth_vs_fact --seconds 75
+# not happy with the draft? reuse the saved research and only write the script again:
+python -m engine.run clip.mp4 --llm groq --rewrite --output-type myth_vs_fact
+```
+
+Results: `script.json` (scenes with estimated seconds) and `script.txt` (to read and edit).
 
 ## Run the tests
 

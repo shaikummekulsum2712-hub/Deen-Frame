@@ -1,5 +1,5 @@
 # WHAT: The LangGraph workflow. It wires the step functions (ingest -> transcribe ->
-#       analyse -> research) into one graph that shares a state dictionary and records
+#       analyse -> research -> playbooks -> script) into one graph that shares a state dictionary and records
 #       a trace.
 # WHY:  The steps stay plain functions you can read and test alone. LangGraph adds what
 #       they should not each handle themselves: passing state between steps, stopping the
@@ -16,8 +16,13 @@
 #       4. A routing function then decides by policy: research, or skip_research (summary
 #          and commentary outputs, non-Islamic domains, nothing checkable). A skip is
 #          recorded in the trace too, so you can see WHY research did not run.
-#       5. The START edge also routes: if the state already holds an analysis (resume),
-#          it jumps straight to the routing step, so earlier work is never repeated.
+#       5. The START edge also routes: if the state already holds research (rewrite) it
+#          jumps to the playbooks step, if it only holds an analysis (resume) to the routing
+#          step, so earlier work is never repeated. Rewrites are common (drafts get
+#          rejected), so redoing only the script must be cheap.
+#       6. After research (or its skip) come playbooks (find how good videos answer this
+#          type of question, no LLM) and script (plan, write, polish, audit). The run ends
+#          there: the script is a draft for the human to review and edit.
 #       Big data (the transcript) is stored as plain dicts in state and as files in the
 #       run folder, never as media blobs in the state.
 
@@ -28,10 +33,13 @@ from typing import Annotated, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from engine.analyse import analyse
+from app.config import settings
 from engine.llm import get_llm
 from engine.media import extract_audio, probe
+from engine.playbooks import find_playbooks
 from engine.research import research_decision, run_research
-from engine.schemas import Analysis, ResearchResult, Transcript
+from engine.schemas import Analysis, Playbook, ResearchResult, Transcript
+from engine.script import format_script, run_script
 from engine.trace import traced
 from engine.transcribe import transcribe
 
@@ -45,6 +53,10 @@ class State(TypedDict, total=False):
     analysis: dict
     output_type: str  # chosen by the user after reviewing the analysis
     research: dict
+    playbooks: list
+    playbook_warnings: list
+    script: dict
+    target_seconds: int
     error: str
     trace: Annotated[list, operator.add]
 
@@ -101,6 +113,25 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
         (Path(state["run_dir"]) / "research.json").write_text(result.model_dump_json(indent=2))
         return {"research": result.model_dump(mode="json"), "_info": {"status": "skipped", "error": None}}
 
+    @traced("playbooks")
+    def playbooks_step(state: State):
+        analysis = Analysis(**state["analysis"])
+        question = analysis.main_topic + ". " + " ".join(c.normalised_text for c in analysis.claims[:8])
+        found, warnings = find_playbooks(question)
+        return {"playbooks": [p.model_dump() for p in found], "playbook_warnings": warnings,
+                "_info": {"model": settings.embed_provider}}
+
+    @traced("script")
+    def script_step(state: State):
+        script, info = run_script(
+            Analysis(**state["analysis"]), state["output_type"], state.get("research"),
+            [Playbook(**p) for p in state.get("playbooks", [])], state.get("playbook_warnings", []),
+            llm, state.get("target_seconds", 75))
+        run_dir = Path(state["run_dir"])
+        (run_dir / "script.json").write_text(script.model_dump_json(indent=2))
+        (run_dir / "script.txt").write_text(format_script(script), encoding="utf-8")
+        return {"script": script.model_dump(mode="json"), "_info": info}
+
     def route(state: State):
         return route_after_analysis(state, domain)
 
@@ -110,13 +141,22 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
     graph.add_node("analyse", analyse_step)
     graph.add_node("research", research_step)
     graph.add_node("skip_research", skip_research_step)
+    graph.add_node("playbooks", playbooks_step)
+    graph.add_node("script", script_step)
 
     paths = ["research", "skip_research", END]
     # resume: if an analysis is already in the state, skip straight to the routing step
-    graph.add_conditional_edges(START, lambda s: route(s) if s.get("analysis") else "ingest", ["ingest", *paths])
+    def start_at(s):
+        if s.get("research"):  # rewrite: research is already saved, redo only the script
+            return "playbooks"
+        return route(s) if s.get("analysis") else "ingest"
+
+    graph.add_conditional_edges(START, start_at, ["ingest", "playbooks", *paths])
     graph.add_conditional_edges("ingest", go_on_or_end("transcribe"), ["transcribe", END])
     graph.add_conditional_edges("transcribe", go_on_or_end("analyse"), ["analyse", END])
     graph.add_conditional_edges("analyse", route, paths)
-    graph.add_edge("research", END)  # script writing comes next
-    graph.add_edge("skip_research", END)
+    graph.add_conditional_edges("research", go_on_or_end("playbooks"), ["playbooks", END])
+    graph.add_conditional_edges("skip_research", go_on_or_end("playbooks"), ["playbooks", END])
+    graph.add_conditional_edges("playbooks", go_on_or_end("script"), ["script", END])
+    graph.add_edge("script", END)  # human script review: the run stops here
     return graph.compile()

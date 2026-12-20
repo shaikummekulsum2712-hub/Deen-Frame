@@ -95,3 +95,72 @@ class ResearchResult(BaseModel):
     reason: str = ""
     targets: list[TargetResult] = []
     warnings: list[str] = []
+
+
+# ---- step 5: playbooks (how good videos answer a type of question) --------------------
+# Distilled from example videos by an LLM. It holds MOVES and STRUCTURE in the distiller's
+# own words, never the speaker's sentences, and the speaker's factual claims are stored
+# only so they can be verified later. They are never reused as facts.
+
+
+class Playbook(BaseModel):
+    question_type: str = Field(description="short snake_case label, like women_and_hijab")
+    title: str = Field(max_length=200)
+    the_question: str = Field(description="the challenge being answered, stated generally in one sentence")
+    verdict_style: str = Field(description="how the answer states its conclusion at the start")
+    premise_breaks: list[str] = Field(description="hidden assumptions in the question that the answer attacks")
+    concession: str = Field(description="the honest point the answer admits before turning")
+    reasoning_moves: list[str] = Field(description="analogies and common-sense arguments, described in your own words")
+    hooks: list[str] = Field(description="ways to open, described not quoted")
+    punchlines: list[str] = Field(description="ways to close, described not quoted")
+    tone_notes: str
+    factual_claims_made: list[str] = Field(default=[], description="facts the speaker asserted, kept only for later verification")
+
+
+# ---- step 6: script ------------------------------------------------------------------
+
+
+class PlanPoint(BaseModel):
+    id: str = Field(description="p1, p2, ...")
+    kind: Literal["fact", "reasoning", "belief", "concession"]
+    idea: str = Field(max_length=400, description="the point in one or two plain sentences")
+    evidence_ids: list[str] = Field(default=[], description="from the evidence list; required for fact points")
+
+
+class ScriptPlan(BaseModel):
+    verdict: str = Field(max_length=300, description="the answer in one plain sentence")
+    hook: str = Field(max_length=200, description="the first spoken line, at most about 20 words")
+    points: list[PlanPoint]
+    punchline: str = Field(max_length=300)
+
+
+class Unsupported(BaseModel):
+    sentence: str = Field(description="copied exactly from the script")
+    why: str
+
+
+class Audit(BaseModel):
+    unsupported: list[Unsupported] = []
+
+
+class ScriptScene(BaseModel):
+    kind: Literal["talk", "verse"]
+    text: str  # what is spoken. For a verse scene this is the translation from the database.
+    seconds: float
+    evidence_id: str | None = None
+    reference: str | None = None  # shown on screen, e.g. "Quran 2:256"
+    arabic: str | None = None  # shown on screen
+    credit: str | None = None  # shown on screen / in the description
+
+
+class Script(BaseModel):
+    mode: str
+    verdict: str
+    scenes: list[ScriptScene]
+    total_seconds: float
+    target_seconds: int
+    playbooks_used: list[str]
+    used_general_playbook: bool
+    needs_review: list[str] = []  # sentences the audit could not support
+    warnings: list[str] = []
+    status: str = "needs_review"

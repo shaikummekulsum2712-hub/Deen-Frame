@@ -42,6 +42,21 @@ MOCK_ANALYSIS = """{
   "unclear_parts": []
 }"""
 
+# the fixed answer the mock model gives when asked to distill an example video
+MOCK_PLAYBOOK = """{
+  "question_type": "mock_topic",
+  "title": "Mock playbook",
+  "the_question": "Is the practice a form of oppression?",
+  "verdict_style": "States plainly in the first line that the claim is mistaken.",
+  "premise_breaks": ["The claim assumes choice is absent", "The claim confuses culture with religion"],
+  "concession": "Admits that some people are pressured and that this is wrong.",
+  "reasoning_moves": ["Everyone submits to some authority, so the question is whether it was chosen"],
+  "hooks": ["Open by flipping the accusation back on the question"],
+  "punchlines": ["Close with a question about who gets to decide"],
+  "tone_notes": "Confident, warm, direct.",
+  "factual_claims_made": []
+}"""
+
 # status codes that are worth retrying: rate limit and temporary server trouble
 RETRY_STATUS = {429, 500, 502, 503, 504}
 RETRY_ERROR_NAMES = {"APIConnectionError", "APITimeoutError", "Timeout", "ConnectError", "ReadTimeout"}
@@ -52,6 +67,7 @@ class Llm:
     chat: object  # anything with .invoke(messages); answers in JSON (used by call_structured)
     name: str  # shown in the trace
     raw: object = None  # the plain model, used for tool calling (it needs .bind_tools)
+    writer: object = None  # plain model with a warmer temperature, for writing the script
 
 
 def _usage(messages, content: str) -> dict:
@@ -87,6 +103,31 @@ class MockChat:
                 for i in ids
             ]
             content = json.dumps({"items": items})
+        elif "TASK: DISTILL" in system:
+            content = MOCK_PLAYBOOK
+        elif "TASK: PLAN" in system:
+            ids = re.findall(r"\[((?:quran|hadith):[^\]]+)\]", str(messages[1].content))  # the original request
+            points = [{"id": "p1", "kind": "reasoning", "idea": "Everyone follows some authority, so the real question is whether it was chosen.", "evidence_ids": []}]
+            if ids:
+                points.append({"id": "p2", "kind": "fact", "idea": "The text itself speaks to this.", "evidence_ids": [ids[0]]})
+            points.append({"id": "p3", "kind": "concession", "idea": "Some people do face pressure, and that is wrong.", "evidence_ids": []})
+            points.append({"id": "p4", "kind": "belief", "idea": "Muslims believe their obedience is a free choice.", "evidence_ids": []})
+            content = json.dumps({"verdict": "It is a choice, not a cage.", "hook": "Slaves to their religion? Let's flip that.",
+                                  "points": points, "punchline": "Choosing who you follow is called freedom."})
+        elif "TASK: WRITE" in system or "TASK: POLISH" in system:
+            if "TASK: POLISH" in system:
+                content = str(messages[1].content).split("DRAFT:\n", 1)[-1].strip()
+            else:
+                plan = json.loads(str(messages[1].content).split("PLAN:\n", 1)[-1].split("\n\nEVIDENCE", 1)[0])
+                lines = [plan["hook"], "Everyone follows something. The real question is who chose it."]
+                for p in plan["points"]:
+                    for i in p["evidence_ids"] if p["kind"] == "fact" else []:
+                        lines.append(f"[SHOW {i}]")
+                        lines.append("So pressure is a person failing, not the faith.")
+                lines.append(plan["punchline"])
+                content = "\n".join(lines)
+        elif "TASK: AUDIT" in system:
+            content = '{"unsupported": []}'
         else:
             content = MOCK_ANALYSIS
         return AIMessage(content=content, tool_calls=calls, usage_metadata=_usage(messages, content))
@@ -94,7 +135,7 @@ class MockChat:
 
 def get_llm(provider: str) -> Llm:
     if provider == "mock":
-        return Llm(chat=MockChat(), name="mock", raw=MockChat())
+        return Llm(chat=MockChat(), name="mock", raw=MockChat(), writer=MockChat())
     if provider == "groq":
         if not settings.groq_api_key:
             raise EngineError("GROQ_API_KEY is not set. Add it to backend/.env (free key from console.groq.com).")
@@ -105,10 +146,16 @@ def get_llm(provider: str) -> Llm:
             model=settings.groq_model, api_key=settings.groq_api_key,
             temperature=0.2, timeout=60, max_retries=0,
         )
+        # a warmer model for writing: low temperature is for facts, writing needs some variety
+        writer = ChatGroq(
+            model=settings.groq_model, api_key=settings.groq_api_key,
+            temperature=0.7, timeout=60, max_retries=0,
+        )
         return Llm(
             chat=chat.bind(response_format={"type": "json_object"}),  # JSON mode for structured answers
             name=f"groq:{settings.groq_model}",
             raw=chat,  # no JSON mode here: tool calling and JSON mode do not mix
+            writer=writer,
         )
     raise EngineError(f"Unknown LLM provider: {provider}")
 
@@ -169,3 +216,37 @@ def call_structured(llm, schema, system, user, check=None,
                 content=f"That answer was rejected: {last_problem}\nFix it and return only the corrected JSON."
             ))
     raise EngineError(f"The model could not produce a valid answer after {max_repairs + 1} tries. Last problem: {last_problem}")
+
+
+def call_text(model, name, system, user, check=None,
+              max_repairs=2, max_retries=3, base_delay=1.0, sleep=time.sleep):
+    """Like call_structured, but for free text (the script). The check function raises
+    ValueError with a clear sentence; the model then gets that sentence and tries again."""
+    messages = [SystemMessage(content=system), HumanMessage(content=user)]
+    info = {"model": name, "tokens_in": 0, "tokens_out": 0, "attempts": 0, "retries": 0}
+    last_problem = ""
+    for attempt in range(max_repairs + 1):
+        info["attempts"] = attempt + 1
+        reply = invoke_with_retries(model, messages, info, max_retries, base_delay, sleep)
+        text = str(reply.content).strip()
+        try:
+            if check:
+                check(text)
+            return text, info
+        except ValueError as e:
+            last_problem = str(e)[:500]
+            messages.append(AIMessage(content=text))
+            messages.append(HumanMessage(content=f"That version was rejected: {last_problem}\nWrite it again and fix that."))
+    raise EngineError(f"The model could not write an acceptable version after {max_repairs + 1} tries. Last problem: {last_problem}")
+
+
+def merge_info(*infos: dict) -> dict:
+    """Add up the info dicts of several LLM calls so a step with 4 calls shows one trace row."""
+    first = infos[0]
+    return {
+        "model": first["model"],
+        "tokens_in": sum(i["tokens_in"] for i in infos),
+        "tokens_out": sum(i["tokens_out"] for i in infos),
+        "attempts": sum(i["attempts"] for i in infos),
+        "retries": sum(i["retries"] for i in infos),
+    }

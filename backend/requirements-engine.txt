@@ -1,3 +1,4 @@
 faster-whisper>=1.0
 langchain-groq>=1.0
 fastembed>=0.4
+youtube-transcript-api>=1.0
