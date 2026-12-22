@@ -23,6 +23,8 @@ Rules:
 - Do not treat every sentence as a claim. Separate factual claims from opinions and questions.
 - Mark needs_research true ONLY for factual claims that could be checked against sources.
 - quoted_text must be copied EXACTLY from the transcript, word for word.
+- Keep any verse, chapter or hadith numbers the speaker mentioned exactly as spoken in normalised_text,
+  even if they look wrong (speech-to-text mishears numbers). Say so in unclear_parts.
 - Leave start and end empty.
 - suggested_output_types may only contain values from this exact list: respectful_rebuttal,
   fact_check, educational_explanation, myth_vs_fact, commentary, summary.

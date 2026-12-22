@@ -69,6 +69,7 @@ class Llm:
     name: str  # shown in the trace
     raw: object = None  # the plain model, used for tool calling (it needs .bind_tools)
     writer: object = None  # plain model with a warmer temperature, for writing the script
+    strict: object = None  # JSON-mode model that never falls back to the small model (used for the script)
 
 
 def _usage(messages, content: str) -> dict:
@@ -126,6 +127,9 @@ class MockChat:
                         lines.append(f"[SHOW {i}]")
                         lines.append("So pressure is a person failing, not the faith.")
                 lines.append(plan["punchline"])
+                want = int(re.search(r"About (\d+) words", str(messages[0].content)).group(1)) if "About" in str(messages[0].content) else 0
+                while sum(len(l.split()) for l in lines if not l.startswith("[")) < want * 0.8:
+                    lines.insert(-1, "That is the whole point, and it matters more than most people think.")
                 content = "\n".join(lines)
         elif "TASK: AUDIT" in system:
             content = '{"unsupported": []}'
@@ -161,9 +165,9 @@ def get_llm(provider: str) -> Llm:
             small_chat = small(0.2)
             raw = FallbackChat(chat, small_chat, name)
             json_chat = FallbackChat(json_chat, small_chat.bind(response_format={"type": "json_object"}), name)
-            writer = FallbackChat(writer, small(0.7), name)
         return Llm(
             chat=json_chat,
+            strict=chat.bind(response_format={"type": "json_object"}),
             name=f"groq:{settings.groq_model}",
             raw=raw,  # no JSON mode here: tool calling and JSON mode do not mix
             writer=writer,
@@ -354,8 +358,9 @@ def call_text(model, name, system, user, check=None,
 def merge_info(*infos: dict) -> dict:
     """Add up the info dicts of several LLM calls so a step with 4 calls shows one trace row."""
     first = infos[0]
+    fallback = next((i["model"] for i in infos if "fallback" in i["model"]), None)
     return {
-        "model": first["model"],
+        "model": fallback or first["model"],
         "tokens_in": sum(i["tokens_in"] for i in infos),
         "tokens_out": sum(i["tokens_out"] for i in infos),
         "attempts": sum(i["attempts"] for i in infos),

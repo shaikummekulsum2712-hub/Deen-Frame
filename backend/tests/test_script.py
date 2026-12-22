@@ -33,7 +33,7 @@ from tests.test_engine_graph import make_clip
 EVIDENCE = {
     "quran:2:256": {
         "id": "quran:2:256", "kind": "quran", "reference": "Quran 2:256", "stance": "supports",
-        "arabic": "ARABIC", "credit": "Translation: Saheeh International",
+        "arabic": "ARABIC", "credit": "Translation: Saheeh International", "relevance_note": "states it directly",
         "translation": "TEST: there shall be no compulsion in the religion at all",
     },
 }
@@ -183,7 +183,8 @@ def test_text_check_rules():
         "only bracket lines": f"{TALK}\n[SHOW quran:2:256]\n[PAUSE 2]",
         "verse or hadith wording": f"{TALK}\n[SHOW quran:2:256]\nthere shall be no compulsion in the religion at all ok",
         "numbers that are not in the sources": f"{TALK} For 1400 years.\n[SHOW quran:2:256]",
-        "too short": "[SHOW quran:2:256]\nShort.",
+        "Write more": "[SHOW quran:2:256]\nShort.",
+        "middle of a sentence": f"{TALK} and then it\n[SHOW quran:2:256]\nso it",
         "Shorten": (TALK + " ") * 4 + "\n[SHOW quran:2:256]",
     }
     for message, text in cases.items():
@@ -394,3 +395,17 @@ def test_repair_message_names_the_exact_field():
     assert info["attempts"] == 2
     feedback = seen[1]  # what the model was told after its first answer
     assert "suggested_output_types.0" in feedback and "claims.0.confidence" in feedback
+
+
+def test_plan_check_rejects_background_only_evidence_for_a_fact():
+    background = {"quran:2:256": {**EVIDENCE["quran:2:256"], "stance": "relevant_context"}}
+    with pytest.raises(ValueError, match="only background"):
+        plan_check(background)(plan(GOOD))
+
+
+def test_script_step_never_uses_the_fallback_model():
+    llm, chat = llm_with()
+    fallback_chat = ScriptedChat()
+    llm = Llm(chat=fallback_chat, name="x", raw=chat, writer=chat, strict=chat)
+    run_script(ANALYSIS, "myth_vs_fact", RESEARCH, [], [], llm)
+    assert fallback_chat.seen == [] and not hasattr(fallback_chat, "used")  # strict chat did the planning and audit

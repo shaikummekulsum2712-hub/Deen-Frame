@@ -241,7 +241,7 @@ def test_tool_call_limit_is_enforced(db):
     ])
     llm = llm_with(gather=[many], assess=[assessment(("quran:2:185", "supports"))])
     _, info = run_research(analysis("a claim"), "fact_check", "islamic", llm)
-    assert len(info["tool_calls"]) == 4
+    assert len(info["tool_calls"]) == 5  # MAX_TOOL_CALLS
 
 
 def test_several_targets_run_together_and_keep_their_order(db):
@@ -303,3 +303,11 @@ def test_resume_without_saved_files_is_a_clear_error(tmp_path):
 def test_unknown_output_type_is_rejected(tmp_path):
     with pytest.raises(EngineError, match="Unknown output type"):
         run_pipeline(tmp_path / "x.mp4", tmp_path / "runs", output_type="make_it_viral")
+
+
+def test_keyword_search_finds_exact_words_the_meaning_search_would_rank_low(db):
+    from engine import evidence_db
+
+    assert evidence_db.keywords("What does the speaker say about the Scripture?") == ["scripture"]
+    found = evidence_db.search_quran("quasar nebula hardship", limit=2)  # only 'hardship' is a real word here
+    assert "quran:2:185" in [r["id"] for r in found]

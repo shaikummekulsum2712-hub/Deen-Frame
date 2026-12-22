@@ -26,7 +26,7 @@ from engine.llm import call_structured, invoke_with_retries
 from engine.schemas import Analysis, Assessment, EvidenceItem, ResearchResult, TargetResult
 from engine.tools import TOOLS, run_tool
 
-MAX_TOOL_CALLS = 4  # per target
+MAX_TOOL_CALLS = 5  # per target
 MAX_EVIDENCE = 10  # per target
 MAX_PARALLEL = 3  # targets researched at once
 
@@ -38,9 +38,14 @@ You find evidence in a database of the Quran (Arabic with the Saheeh Internation
 translation) and of Sahih al-Bukhari and Sahih Muslim.
 Rules:
 - Only use the tools. Never write verse or hadith text yourself and never quote from memory.
-- Start with search_quran and/or search_hadith using a short English topic phrase.
+- Search the way the text itself is worded, not the way a question is worded. Good: "confirming that
+  which was before it of the Scripture". Bad: "relationship of the Quran with earlier books".
+  If the first search misses, try a different wording.
+- Searches use both meaning and keywords, so include the distinctive words the verse would contain.
+- If the target mentions a verse or chapter number, check it with get_ayah. Speech-to-text often
+  garbles numbers (for example "chapter 540" may be 5:48 or 5:40), so try the plausible readings.
 - To check an exact reference, use get_ayah or get_hadith. The tool tells you if it does not exist.
-- Make at most 4 tool calls in total, then stop. Finding nothing relevant is an acceptable result."""
+- Make at most 5 tool calls in total, then stop. Finding nothing relevant is an acceptable result."""
 
 ASSESS_SYSTEM = """TASK: ASSESS
 You judge how each retrieved text relates to a target statement.
@@ -48,6 +53,8 @@ Rules:
 - Judge ONLY from the retrieved text shown. Do not add facts, references or interpretations
   that are not in it.
 - stance is one of: supports, contradicts, partially_supports, relevant_context, not_relevant.
+- Be strict. A text that only shares a word with the statement (for example it mentions "scriptures")
+  is not_relevant. Use supports ONLY if the text itself states the point of the statement.
 - relevance_note: one or two plain sentences saying how the text relates to the target.
 - Include EVERY evidence_id shown, written exactly as shown."""
 

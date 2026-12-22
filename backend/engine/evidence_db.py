@@ -11,6 +11,8 @@
 #       The session is created through `database.SessionLocal` at call time so tests can
 #       point it at a test database.
 
+import re
+
 from sqlalchemy import select, text
 
 from app import database
@@ -53,6 +55,42 @@ def _nearest_ids(db, table: str, query: str, limit: int, where: str = "", params
     return [row[0] for row in db.execute(sql, values)]
 
 
+STOPWORDS = {"that", "this", "with", "from", "have", "were", "been", "they", "their", "which", "about",
+             "what", "when", "would", "could", "should", "there", "these", "those", "does", "into", "than",
+             "then", "them", "also", "such", "only", "very", "more", "most", "some", "speaker", "says"}
+
+
+def keywords(query: str) -> list[str]:
+    words = re.findall(r"[a-z]+", query.lower())
+    return [w for w in dict.fromkeys(words) if len(w) > 3 and w not in STOPWORDS][:8]
+
+
+def _keyword_ids(db, table: str, column: str, query: str, limit: int, where: str = "", params: dict | None = None) -> list[int]:
+    """Rows containing ANY of the query's keywords, best matches first (PostgreSQL full-text search)."""
+    words = keywords(query)
+    if not words:
+        return []
+    vector = f"to_tsvector('english', {column})"
+    tsquery = "to_tsquery('english', :tsq)"
+    cond = f"{where} AND {vector} @@ {tsquery}" if where else f"WHERE {vector} @@ {tsquery}"
+    sql = text(f"SELECT id FROM {table} {cond} ORDER BY ts_rank_cd({vector}, {tsquery}) DESC LIMIT :n")
+    values = {"tsq": " | ".join(words), "n": limit, **(params or {})}  # words are letters only, so this is safe
+    return [row[0] for row in db.execute(sql, values)]
+
+
+def _hybrid_ids(db, table: str, column: str, query: str, limit: int, where: str = "", params: dict | None = None) -> list[int]:
+    """Meaning search finds paraphrases; keyword search finds the exact words. Each alone misses things
+    (the Quran words 'confirming what was before it of the Scripture' may be far from a question about
+    'earlier books' in meaning). Reciprocal rank fusion merges the two ranked lists."""
+    by_meaning = _nearest_ids(db, table, query, limit * 3, where, params)
+    by_words = _keyword_ids(db, table, column, query, limit * 3, where, params)
+    score: dict[int, float] = {}
+    for ranking in (by_meaning, by_words):
+        for rank, row_id in enumerate(ranking):
+            score[row_id] = score.get(row_id, 0.0) + 1.0 / (60 + rank)
+    return sorted(score, key=score.get, reverse=True)[:limit]
+
+
 def _in_order(rows, ids):
     by_id = {r.id: r for r in rows}
     return [by_id[i] for i in ids if i in by_id]
@@ -72,7 +110,7 @@ def get_hadith(collection: str, number: str) -> dict | None:
 
 def search_quran(query: str, limit: int = 5) -> list[dict]:
     with database.SessionLocal() as db:
-        ids = _nearest_ids(db, "quran_ayahs", query, limit)
+        ids = _hybrid_ids(db, "quran_ayahs", "translation", query, limit)
         rows = db.scalars(select(QuranAyah).where(QuranAyah.id.in_(ids))).all()
         return [quran_row(r) for r in _in_order(rows, ids)]
 
@@ -80,7 +118,7 @@ def search_quran(query: str, limit: int = 5) -> list[dict]:
 def search_hadith(query: str, collection: str | None = None, limit: int = 5) -> list[dict]:
     with database.SessionLocal() as db:
         where, params = ("WHERE collection = :c", {"c": collection}) if collection else ("", {})
-        ids = _nearest_ids(db, "hadiths", query, limit, where, params)
+        ids = _hybrid_ids(db, "hadiths", "english", query, limit, where, params)
         rows = db.scalars(select(Hadith).where(Hadith.id.in_(ids))).all()
         return [hadith_row(r) for r in _in_order(rows, ids)]
 

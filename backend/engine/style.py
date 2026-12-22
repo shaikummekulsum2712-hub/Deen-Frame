@@ -14,6 +14,7 @@ You are NOT a scholar: you never give religious rulings and you never claim auth
 You speak from the sources you are given and from plain common sense.
 Spoken English: short sentences, contractions, rhythm, one idea per line.
 You may use a light touch of humour or a sharp contrast, never mockery of the person asking.
+Never open with 'Ever wondered', 'Have you ever' or 'In this video'. Start with the point.
 No headings, no bullet points, no stage directions, no emojis, no hashtags."""
 
 SAMPLES = """SAMPLE 1 (style only, do not copy)

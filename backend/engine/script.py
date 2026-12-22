@@ -19,8 +19,8 @@
 #       merged trace info. Timing is words / speaking speed, an estimate until real audio
 #       exists. The script is only a draft: the pipeline stops after it so you can edit.
 
-import json
 import re
+from dataclasses import replace
 
 from engine.llm import call_structured, call_text, merge_info
 from engine.playbooks import GENERAL_PLAYBOOK, playbook_text
@@ -45,7 +45,7 @@ MODES = {
 }
 MODE_RULES = {
     "verdict_first": "State the verdict in the first lines. Break the question's hidden premise, make one honest concession, then close with a punchline.",
-    "explainer": "Open with why the question matters, explain step by step, and close with a one-line takeaway.",
+    "explainer": "Open with the answer in one direct line (never 'Ever wondered' or 'Have you ever'), explain step by step, and close with a one-line takeaway.",
     "neutral": "Be neutral: say what the clip says, with no verdict and no persuasion.",
 }
 
@@ -61,6 +61,8 @@ Rules:
 - Include at least one reasoning point.
 - Never claim proof for belief-level questions (God, revelation, prophethood). Give the reasons believers give.
 - Never invent history, statistics, quotes or scholar names. If it is not in the evidence list, it is not a fact.
+- A fact point may only claim what its cited text actually says. Read the evidence text: if it does not
+  state the point, do not cite it for that point.
 - The reference playbook shows STRUCTURE only. Do not reuse any facts from it.
 Mode: {mode_rules}"""
 
@@ -108,13 +110,18 @@ def evidence_listing(evidence: dict, with_text: bool = True) -> str:
         return "none retrieved"
     lines = []
     for i, e in evidence.items():
-        text = f" ({e['stance']}): {e['translation'][:300]}" if with_text else ""
+        text = f" ({e['stance']}; {e['relevance_note']}): {e['translation'][:300]}" if with_text else ""
         lines.append(f"[{i}] {e['reference']}{text}")
     return "\n".join(lines)
 
 
 def plan_check(evidence: dict):
     def check(plan: ScriptPlan):
+        for p in plan.points:
+            if p.kind == "fact":
+                for i in p.evidence_ids:
+                    if i in evidence and evidence[i]["stance"] not in ("supports", "partially_supports", "contradicts"):
+                        raise ValueError(f"{p.id}: {i} is only background ({evidence[i]['stance']}), it does not state this point. Use a different source or make it a reasoning or belief point.")
         ids = [p.id for p in plan.points]
         if len(ids) != len(set(ids)):
             raise ValueError("point ids must be unique")
@@ -164,8 +171,10 @@ def text_check(evidence: dict, plan: ScriptPlan, allowed_numbers: set[str], word
         if extra:
             raise ValueError(f"the script contains numbers that are not in the sources: {', '.join(sorted(extra))}. Remove them.")
         words = len(talk.split())
-        if words < 20:
-            raise ValueError("the script is too short.")
+        if words < max(20, int(word_budget * 0.6)):
+            raise ValueError(f"the script has only {words} words but should be about {word_budget}. Write more.")
+        if talk_lines and talk_lines[-1][-1] not in ".!?\"'":
+            raise ValueError("the script ends in the middle of a sentence. Finish it with a closing line.")
         if words > word_budget * 1.25:
             raise ValueError(f"the script has {words} words but should be about {word_budget}. Shorten it.")
 
@@ -204,6 +213,7 @@ def build_scenes(text: str, evidence: dict) -> tuple[list[ScriptScene], list[str
 
 def run_script(analysis: Analysis, output_type: str, research: dict | None, playbooks: list,
                playbook_warnings: list[str], llm, target_seconds: int = 75):
+    llm = replace(llm, chat=llm.strict or llm.chat)  # script quality matters: never use the small fallback model
     mode = MODES.get(output_type, "verdict_first")
     evidence = collect_evidence(research)
     used_general = not playbooks
