@@ -1,11 +1,11 @@
 # WHAT: Command-line tool to add a playbook to the library from an example video:
-#         python -m loaders.add_playbook <YouTube link or transcript file> [--llm groq] [--yes]
+#         python -m loaders.add_playbook <YouTube link or transcript file> [--llm openrouter] [--yes]
 #         python -m loaders.add_playbook --list
 # WHY:  The library grows by you pasting links of videos you like. The distilled playbook is
 #       shown to you first and saved only if you say yes, because you are the reviewer.
 # HOW:  fetch the transcript -> distill with the LLM (checked for copying) -> print it ->
 #       ask "save?" -> store with a meaning vector. The table is created if it does not
-#       exist yet. Needs GROQ_API_KEY for --llm groq and DATABASE_URL (your Supabase).
+#       exist yet. Needs OPENROUTER_API_KEY for --llm openrouter and DATABASE_URL (your Supabase).
 
 import argparse
 
@@ -20,7 +20,7 @@ from engine.reference import fetch_transcript
 def main():
     parser = argparse.ArgumentParser(description="Add a playbook from an example video")
     parser.add_argument("source", nargs="?", help="YouTube link or a transcript file (.txt, .srt, .vtt)")
-    parser.add_argument("--llm", default="groq", help="groq or mock")
+    parser.add_argument("--llm", default="openrouter", help="openrouter, groq, or mock")
     parser.add_argument("--yes", action="store_true", help="save without asking")
     parser.add_argument("--list", action="store_true", help="list saved playbooks")
     args = parser.parse_args()

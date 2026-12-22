@@ -51,11 +51,14 @@ cd backend
 # everything fake, just to test the flow (needs only FFmpeg):
 python -m engine.run path\to\clip.mp4
 
-# real transcript with Whisper + real analysis with Groq:
+# real transcript with Whisper + real analysis with OpenRouter:
 python -m pip install -r requirements-engine.txt
-# put GROQ_API_KEY=... in backend\.env first (free key from console.groq.com)
-python -m engine.run path\to\clip.mp4 --asr faster-whisper --llm groq
+# put OPENROUTER_API_KEY=... in backend\.env first (from openrouter.ai)
+python -m engine.run path\to\clip.mp4 --asr faster-whisper --llm openrouter
 ```
+
+Groq is still supported: uncomment its settings in `backend/.env` and pass `--llm groq`.
+Set `OPENROUTER_MODEL` in that same file to select a different OpenRouter model.
 
 Results go to `storage/runs/<clip name>/`: `info.json`, `audio.wav`, `transcript.json`,
 `analysis.json`, `trace.json`. The table printed at the end is the same trace.
@@ -106,9 +109,9 @@ Notes:
 
 ```powershell
 # round 1: transcribe + analyse, then stop so you can review
-python -m engine.run clip.mp4 --asr faster-whisper --llm groq
+python -m engine.run clip.mp4 --asr faster-whisper --llm openrouter
 # round 2: pick the output type, research the claims
-python -m engine.run clip.mp4 --llm groq --resume --output-type fact_check
+python -m engine.run clip.mp4 --llm openrouter --resume --output-type fact_check
 ```
 
 Research picks what to look up using tool calling (search_quran, get_ayah, search_hadith,
@@ -125,8 +128,8 @@ attacks, what it honestly concedes, which analogies it uses, how it opens and cl
 cd backend
 python -m loaders.seed_playbooks                       # 4 starter playbooks (once)
 python -m pip install -r requirements-engine.txt       # includes youtube-transcript-api
-python -m loaders.add_playbook "https://youtu.be/..." --llm groq   # learn from a video you like
-python -m loaders.add_playbook captions.txt --llm groq             # or from a saved transcript
+python -m loaders.add_playbook "https://youtu.be/..." --llm openrouter   # learn from a video you like
+python -m loaders.add_playbook captions.txt --llm openrouter             # or from a saved transcript
 python -m loaders.add_playbook --list
 ```
 
@@ -139,8 +142,11 @@ python -m loaders.add_playbook --list
 
 The script step (`engine/script.py`) does four things, each with its own check:
 1. PLAN: verdict, hook and 3-6 points labelled fact / reasoning / belief / concession. A fact
-   must cite evidence that research retrieved. Reasoning may add no numbers or new facts.
-2. WRITE: spoken text in a confident explainer voice (`engine/style.py`). Verses are only
+   must cite evidence that research retrieved; short-video scripts use at most one sourced
+   fact and one citation, preferring the shortest relevant source. Reasoning may add no numbers or new facts.
+2. WRITE: aims for 25-30 spoken words, with a hard 40-word limit, in a confident explainer voice
+   (`engine/style.py`). If the model still exceeds the limit after retries, complete sentences are
+   trimmed as a fallback and the draft is flagged for review. Verses are only
    requested with a `[SHOW quran:2:256]` line, and code rejects any verse or hadith wording
    the model types itself. The video reads the database translation.
 3. POLISH: a second pass for the ear. If it fails the first draft is kept and flagged.
@@ -148,9 +154,9 @@ The script step (`engine/script.py`) does four things, each with its own check:
    `needs_review` for you. They do not block the run.
 
 ```powershell
-python -m engine.run clip.mp4 --llm groq --resume --output-type myth_vs_fact --seconds 75
+python -m engine.run clip.mp4 --llm openrouter --resume --output-type myth_vs_fact --seconds 75
 # not happy with the draft? reuse the saved research and only write the script again:
-python -m engine.run clip.mp4 --llm groq --rewrite --output-type myth_vs_fact
+python -m engine.run clip.mp4 --llm openrouter --rewrite --output-type myth_vs_fact
 ```
 
 Results: `script.json` (scenes with estimated seconds) and `script.txt` (to read and edit).

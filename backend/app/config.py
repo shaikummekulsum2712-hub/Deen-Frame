@@ -16,7 +16,9 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://deenframe:deenframe@localhost:5432/deenframe"
     # the React dev server (Vite) runs here, so the browser is allowed to call our API
     cors_origins: list[str] = ["http://localhost:5173"]
-    # free key from console.groq.com; model names change, so it is a setting, not hard-coded
+    openrouter_api_key: str = ""
+    openrouter_model: str = "openai/gpt-4o-mini"
+    # Groq remains available with --llm groq.
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
     # smaller Groq model with its own, bigger free budget; used when the main model's DAILY limit

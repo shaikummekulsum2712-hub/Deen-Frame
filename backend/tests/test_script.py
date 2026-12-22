@@ -26,7 +26,10 @@ from engine.playbooks import GENERAL_PLAYBOOK, distill, find_playbooks, save_pla
 from engine.reference import clean_caption_text, fetch_transcript, youtube_id
 from engine.run import run_pipeline
 from engine.schemas import Analysis, Playbook, ScriptPlan
-from engine.script import MAX_SCRIPT_EVIDENCE, build_scenes, plan_check, run_script, text_check
+from engine.script import (
+    MAX_SCRIPT_EVIDENCE, build_scenes, evidence_listing, plan_check, run_script,
+    text_check, truncate_to_complete_sentences,
+)
 from engine.textcheck import numbers_in, shared_run
 from tests.test_engine_graph import make_clip
 
@@ -171,14 +174,39 @@ def test_plan_check_rules():
 
 
 def test_plan_check_limits_distinct_evidence_sources():
-    evidence = {f"quran:2:{n}": {} for n in range(1, MAX_SCRIPT_EVIDENCE + 2)}
+    evidence = {
+        f"quran:2:{n}": {"stance": "supports"}
+        for n in range(1, MAX_SCRIPT_EVIDENCE + 2)
+    }
     points = [
         pt("p1", "reasoning"),
         pt("p2", "fact", list(evidence)),
         pt("p3", "concession"),
     ]
-    with pytest.raises(ValueError, match="no more than 3 distinct evidence_ids"):
+    with pytest.raises(ValueError, match=f"no more than {MAX_SCRIPT_EVIDENCE} distinct evidence_ids"):
         plan_check(evidence)(plan(points))
+
+
+def test_plan_check_limits_sourced_facts():
+    points = [
+        pt("p1", "reasoning"),
+        pt("p2", "fact", ["quran:2:256"]),
+        pt("p3", "fact", ["quran:2:256"]),
+        pt("p4", "concession"),
+    ]
+    with pytest.raises(ValueError, match="no more than 1 fact point"):
+        plan_check(EVIDENCE)(plan(points))
+
+
+def test_evidence_listing_puts_short_sources_first():
+    evidence = {
+        "quran:long": {"reference": "Quran 1:1", "translation": "a long source with many words"},
+        "quran:short": {"reference": "Quran 2:2", "translation": "a short source"},
+    }
+
+    listing = evidence_listing(evidence, with_text=False)
+
+    assert listing.index("[quran:short]") < listing.index("[quran:long]")
 
 
 FACT_PLAN = plan(GOOD)
@@ -196,11 +224,37 @@ def test_text_check_rules():
         "numbers that are not in the sources": f"{TALK} For 1400 years.\n[SHOW quran:2:256]",
         "Write more": "[SHOW quran:2:256]\nShort.",
         "middle of a sentence": f"{TALK} and then it\n[SHOW quran:2:256]\nso it",
-        "Shorten": (TALK + " ") * 4 + "\n[SHOW quran:2:256]",
+        "Rewrite it in 30 words or fewer": (TALK + " ") * 4 + "\n[SHOW quran:2:256]",
     }
     for message, text in cases.items():
         with pytest.raises(ValueError, match=re.escape(message)):
             check(text)
+
+
+def test_text_check_enforces_the_spoken_word_budget():
+    check = text_check(EVIDENCE, FACT_PLAN, allowed_numbers={"2", "256"}, word_budget=40)
+    text = " ".join(["word"] * 40 + ["word."]) + "\n[SHOW quran:2:256]"
+
+    with pytest.raises(ValueError, match="hard limit 40"):
+        check(text)
+
+
+def test_truncation_keeps_complete_sentences_and_show_lines():
+    text = (
+        "The question is whether a commitment is chosen freely or imposed on someone. "
+        "People can value a practice while still rejecting pressure from others. "
+        "Those are not the same thing. "
+        "The distinction matters for everyone watching this. "
+        "Let us judge the idea fairly and clearly.\n[SHOW quran:2:256]"
+    )
+
+    shortened = truncate_to_complete_sentences(text, 40)
+    talk = " ".join(line for line in shortened.splitlines() if not line.startswith("[SHOW "))
+
+    assert len(talk.split()) <= 40
+    assert "The distinction matters" in talk
+    assert "Let us judge" not in talk
+    assert "[SHOW quran:2:256]" in shortened
 
 
 def test_build_scenes_uses_database_text_for_verses():
@@ -228,6 +282,24 @@ def test_writer_that_types_verse_wording_is_corrected():
     all_talk = " ".join(s.text for s in script.scenes if s.kind == "talk")
     assert "no compulsion" not in all_talk  # the second, repaired version was used
     assert chat.seen.count("WRITE") == 1 and info["attempts"] == 5
+
+
+def test_overlong_writer_output_is_trimmed_after_retries():
+    overlong = (
+        "The question is whether a commitment is chosen freely or imposed on someone. "
+        "People can value a practice while still rejecting pressure from others. "
+        "Those are not the same thing. "
+        "The distinction matters for everyone watching this. "
+        "Let us judge the idea fairly and clearly.\n[SHOW quran:2:256]"
+    )
+    llm, _ = llm_with(WRITE=[overlong, overlong, overlong])
+
+    script, _ = run_script(ANALYSIS, "myth_vs_fact", RESEARCH, [], [], llm)
+
+    talk = " ".join(scene.text for scene in script.scenes if scene.kind == "talk")
+    assert len(talk.split()) <= 40
+    assert any(scene.kind == "verse" for scene in script.scenes)
+    assert any("trimmed at a sentence boundary" in warning for warning in script.warnings)
 
 
 def test_plan_that_cites_unretrieved_evidence_is_corrected():

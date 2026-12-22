@@ -10,7 +10,7 @@
 #                     continues with research, playbooks and script (a draft to review).
 #         redo : python -m engine.run clip.mp4 --rewrite --output-type myth_vs_fact
 #                  -> reuses the saved research and only writes the script again.
-# HOW:  --asr mock|faster-whisper   --llm mock|groq   --domain islamic
+# HOW:  --asr mock|faster-whisper   --llm mock|openrouter|groq   --domain islamic
 #       Output goes to storage/runs/<clip name>/ : info.json, audio.wav, transcript.json,
 #       analysis.json, research.json, script.json, script.txt, trace.json (a resumed run adds to the old trace).
 
@@ -89,7 +89,7 @@ def main():
     parser = argparse.ArgumentParser(description="Run the Deen Frame engine on a clip")
     parser.add_argument("clip", type=Path)
     parser.add_argument("--asr", default="mock", help="mock or faster-whisper")
-    parser.add_argument("--llm", default="mock", help="mock or groq")
+    parser.add_argument("--llm", default="mock", help="mock, openrouter, or groq")
     parser.add_argument("--domain", default="islamic")
     parser.add_argument("--output-type", default=None, help="chosen after reviewing the analysis")
     parser.add_argument("--resume", action="store_true", help="reuse the saved transcript and analysis")

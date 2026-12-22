@@ -33,7 +33,10 @@ VERSE_WORDS_PER_SECOND = 2.3
 VERSE_PAUSE_SECONDS = 1.0
 LONG_EVIDENCE_WORDS = 60
 EVIDENCE_COPY_RUN = 6  # the writer may not repeat 6 words in a row of verse or hadith wording
-MAX_SCRIPT_EVIDENCE = 3
+MAX_SCRIPT_EVIDENCE = 1
+MAX_SCRIPT_FACTS = 1
+MAX_TALK_WORDS = 40
+TARGET_TALK_WORDS = 30
 SHOW = re.compile(r"\[SHOW ((?:quran|hadith):[^\]\s]+)\]")
 
 MODES = {
@@ -60,11 +63,13 @@ Rules:
     belief      what Muslims believe or why they hold it, worded as belief ("Muslims believe ...").
     concession  one honest point the other side gets right. Include exactly ONE.
 - Include at least one reasoning point.
+- Include no more than {max_facts} fact point; keep the answer concise.
 - Never claim proof for belief-level questions (God, revelation, prophethood). Give the reasons believers give.
 - Never invent history, statistics, quotes or scholar names. If it is not in the evidence list, it is not a fact.
 - A fact point may only claim what its cited text actually says. Read the evidence text: if it does not
   state the point, do not cite it for that point.
-- Use no more than {max_evidence} distinct evidence_ids across the plan; choose the strongest sources.
+- Use no more than {max_evidence} distinct evidence_ids across the plan. Prefer the shortest directly
+  relevant source; do not choose a source just because it is short.
 - The reference playbook shows STRUCTURE only. Do not reuse any facts from it.
 Mode: {mode_rules}"""
 
@@ -77,7 +82,8 @@ Rules:
   NEVER write verse or hadith wording yourself, in quotes or as a close paraphrase.
 - Reasoning points: write freely in your own words, but add no numbers, dates, names or statistics.
 - Belief points: word them as what Muslims believe.
-- About {words} words of spoken text (the [SHOW] lines do not count).
+- Aim for {target_words} spoken words or fewer and never exceed {max_words}. [SHOW] lines do not count.
+- Keep each spoken line concise; remove filler and repeated ideas.
 - {mode_rules}
 {samples}
 Reference playbook (structure and moves only, never its facts):
@@ -89,7 +95,7 @@ Rules:
 - Keep every [SHOW ...] line exactly as it is, in the same order.
 - Keep the meaning. Add no new facts, names, dates, numbers or statistics.
 - Shorter sentences, direct "you", natural rhythm, one strong closing line. Cut filler.
-- Stay at about {words} words of spoken text."""
+- Aim for {target_words} spoken words or fewer and never exceed {max_words}."""
 
 AUDIT_SYSTEM = """TASK: AUDIT
 You audit a spoken script. List every sentence that states a FACT (history, science, statistics,
@@ -111,9 +117,38 @@ def evidence_listing(evidence: dict, with_text: bool = True) -> str:
     if not evidence:
         return "none retrieved"
     lines = []
-    for i, e in evidence.items():
+    for i, e in sorted(evidence.items(), key=lambda pair: len(pair[1].get("translation", "").split())):
         text = f" ({e['stance']}; {e['relevance_note']}): {e['translation'][:300]}" if with_text else ""
         lines.append(f"[{i}] {e['reference']}{text}")
+    return "\n".join(lines)
+
+
+def truncate_to_complete_sentences(text: str, max_words: int) -> str:
+    lines, show_lines = [], []
+    words = 0
+    limit_reached = False
+    for line in (line.strip() for line in text.splitlines()):
+        if not line:
+            continue
+        if SHOW.fullmatch(line):
+            if line not in show_lines:
+                show_lines.append(line)
+            if not limit_reached:
+                lines.append(line)
+            continue
+        if limit_reached:
+            continue
+        for sentence in re.findall(r'[^.!?]+[.!?]+(?:["\']+)?', line):
+            sentence = sentence.strip()
+            sentence_words = len(sentence.split())
+            if words + sentence_words > max_words:
+                limit_reached = True
+                break
+            lines.append(sentence)
+            words += sentence_words
+    for line in show_lines:
+        if line not in lines:
+            lines.append(line)
     return "\n".join(lines)
 
 
@@ -130,6 +165,8 @@ def plan_check(evidence: dict):
         evidence_ids = {i for p in plan.points for i in p.evidence_ids}
         if len(evidence_ids) > MAX_SCRIPT_EVIDENCE:
             raise ValueError(f"use no more than {MAX_SCRIPT_EVIDENCE} distinct evidence_ids; choose the strongest sources")
+        if sum(p.kind == "fact" for p in plan.points) > MAX_SCRIPT_FACTS:
+            raise ValueError(f"use no more than {MAX_SCRIPT_FACTS} fact point; keep the script concise")
         if not 3 <= len(plan.points) <= 6:
             raise ValueError("use 3 to 6 points")
         if sum(p.kind == "concession" for p in plan.points) != 1:
@@ -180,8 +217,12 @@ def text_check(evidence: dict, plan: ScriptPlan, allowed_numbers: set[str], word
             raise ValueError(f"the script has only {words} words but should be about {word_budget}. Write more.")
         if talk_lines and talk_lines[-1][-1] not in ".!?\"'":
             raise ValueError("the script ends in the middle of a sentence. Finish it with a closing line.")
-        if words > word_budget * 1.25:
-            raise ValueError(f"the script has {words} words but should be about {word_budget}. Shorten it.")
+        if words > word_budget:
+            target_words = min(TARGET_TALK_WORDS, word_budget)
+            raise ValueError(
+                f"Your previous draft has {words} spoken words. Rewrite it in {target_words} words or fewer "
+                f"(hard limit {word_budget}); cut adjectives, examples, and repeated ideas."
+            )
 
     return check
 
@@ -235,14 +276,14 @@ def run_script(analysis: Analysis, output_type: str, research: dict | None, play
             f"REFERENCE PLAYBOOK (structure only):\n{playbook_block}")
     plan, info_plan = call_structured(
         llm, ScriptPlan,
-        PLAN_SYSTEM.format(mode_rules=MODE_RULES[mode], max_evidence=MAX_SCRIPT_EVIDENCE),
+        PLAN_SYSTEM.format(
+            mode_rules=MODE_RULES[mode],
+            max_evidence=MAX_SCRIPT_EVIDENCE,
+            max_facts=MAX_SCRIPT_FACTS,
+        ),
         user, check=plan_check(evidence))
 
-    # how many words are left for talking once the verses are read aloud
-    verse_seconds = sum(
-        len(evidence[i].get("translation", "").split()) / VERSE_WORDS_PER_SECOND + VERSE_PAUSE_SECONDS
-        for i in {i for p in plan.points if p.kind == "fact" for i in p.evidence_ids})
-    word_budget = max(40, int((target_seconds - verse_seconds) * TALK_WORDS_PER_SECOND))
+    word_budget = MAX_TALK_WORDS
 
     # 2 WRITE
     writer = llm.writer or llm.raw
@@ -255,17 +296,31 @@ def run_script(analysis: Analysis, output_type: str, research: dict | None, play
                   f"EVIDENCE (for context only, the video shows the text, you must not repeat it):\n{evidence_listing(evidence)}"
                   f"\n\nMANDATORY [SHOW] LINES (copy each exact line once, on its own line, after the relevant fact):\n"
                   f"{required_show_lines}")
+
+    def trim_if_over_budget(text: str) -> str:
+        talk = " ".join(line for line in text.splitlines() if not SHOW.fullmatch(line.strip()))
+        if len(talk.split()) <= word_budget:
+            return text
+        return truncate_to_complete_sentences(text, word_budget)
+
     draft, info_write = call_text(
-        writer, llm.name, WRITE_SYSTEM.format(persona=PERSONA, words=word_budget, mode_rules=MODE_RULES[mode],
+        writer, llm.name, WRITE_SYSTEM.format(persona=PERSONA, target_words=TARGET_TALK_WORDS,
+                                              max_words=word_budget,
+                                              mode_rules=MODE_RULES[mode],
                                               samples=SAMPLES, playbook=playbook_block),
-        write_user, check=check)
+        write_user, check=check,
+        fallback=trim_if_over_budget)
 
     # 3 POLISH (if it fails we keep the draft and say so, the draft is already valid)
     warnings = list(playbook_warnings)
+    if info_write.get("fallback_used"):
+        warnings.append("The writer exceeded the word limit after retries; the draft was trimmed at a sentence boundary. Review its flow.")
     infos = [info_plan, info_write]
     try:
         final, info_polish = call_text(
-            writer, llm.name, POLISH_SYSTEM.format(words=word_budget), f"DRAFT:\n{draft}", check=check)
+            writer, llm.name, POLISH_SYSTEM.format(
+                target_words=TARGET_TALK_WORDS, max_words=word_budget),
+            f"DRAFT:\n{draft}", check=check)
         infos.append(info_polish)
     except Exception as e:
         final = draft

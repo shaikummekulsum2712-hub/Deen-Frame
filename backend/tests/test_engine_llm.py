@@ -8,13 +8,15 @@
 #       sleep is replaced by a no-op so the backoff tests run instantly.
 
 import json
+import sys
+from types import SimpleNamespace
 
 import pytest
 from langchain_core.messages import AIMessage
 
 from engine.analyse import analyse
 from engine.errors import EngineError
-from engine.llm import MOCK_ANALYSIS, Llm, call_structured
+from engine.llm import MOCK_ANALYSIS, Llm, call_structured, call_text
 from engine.schemas import Analysis
 from engine.transcribe import MOCK_SEGMENTS, transcribe
 
@@ -85,6 +87,23 @@ def test_gives_up_after_max_repairs_with_clear_error():
     assert fake.calls == 3
 
 
+def test_call_text_uses_validated_fallback_after_repairs():
+    fake = FakeLlm(["one two three", "one two three"])
+
+    def check(text):
+        if len(text.split()) > 2:
+            raise ValueError("hard limit is two words")
+
+    text, info = call_text(
+        fake, "fake", "sys", "user", check=check, max_repairs=1,
+        fallback=lambda rejected: "one two.",
+    )
+
+    assert text == "one two."
+    assert fake.calls == 2 and info["fallback_used"] is True
+    assert "hard limit is two words" in fake.last_messages[-1].content
+
+
 # ---- retries for API failures -----------------------------------------------------
 
 
@@ -152,3 +171,37 @@ def test_groq_without_key_gives_clear_error(monkeypatch):
     monkeypatch.setattr(settings, "groq_api_key", "")
     with pytest.raises(EngineError, match="GROQ_API_KEY"):
         get_llm("groq")
+
+
+def test_openrouter_without_key_gives_clear_error(monkeypatch):
+    from app.config import settings
+    from engine.llm import get_llm
+
+    monkeypatch.setattr(settings, "openrouter_api_key", "")
+    with pytest.raises(EngineError, match="OPENROUTER_API_KEY"):
+        get_llm("openrouter")
+
+
+def test_openrouter_uses_configured_model_and_api_endpoint(monkeypatch):
+    from app.config import settings
+    from engine.llm import get_llm
+
+    calls = []
+
+    class FakeChatOpenAI:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+        def bind(self, **kwargs):
+            return self
+
+    monkeypatch.setattr(settings, "openrouter_api_key", "test-key")
+    monkeypatch.setattr(settings, "openrouter_model", "provider/model")
+    monkeypatch.setitem(sys.modules, "langchain_openai", SimpleNamespace(ChatOpenAI=FakeChatOpenAI))
+
+    llm = get_llm("openrouter")
+
+    assert llm.name == "openrouter:provider/model"
+    assert calls[0]["api_key"] == "test-key"
+    assert calls[0]["model"] == "provider/model"
+    assert calls[0]["base_url"] == "https://openrouter.ai/api/v1"

@@ -1,4 +1,4 @@
-# WHAT: Everything about talking to an LLM: choosing the provider (mock or Groq),
+# WHAT: Everything about talking to an LLM: choosing the provider (mock, OpenRouter, or Groq),
 #       call_structured() (JSON that matches a Pydantic schema, with generate -> validate
 #       -> repair), and invoke_with_retries() (backoff for temporary API failures).
 #       Llm.chat is for JSON answers; Llm.raw is the plain model used for tool calling.
@@ -6,10 +6,10 @@
 #         1. The model's ANSWER can be wrong or malformed -> validate, then ask it to fix it.
 #         2. The API CALL can fail (rate limit, network) -> wait and retry, but never retry
 #            a bad API key or a bad request, those can only fail again.
-# HOW:  get_llm("groq") builds the Groq chat model in JSON mode (the API guarantees valid
-#       JSON syntax). call_structured() then checks the JSON against the schema AND an
+# HOW:  get_llm("openrouter") builds an OpenRouter chat model in JSON mode.
+#       call_structured() then checks the JSON against the schema AND an
 #       optional meaning-check function. If either fails, it sends the error back to the
-#       model and tries again, up to max_repairs times. Needs GROQ_API_KEY in .env.
+#       model and tries again, up to max_repairs times. Needs OPENROUTER_API_KEY in .env.
 #       The "mock" provider is a small rule-based fake (MockChat) so the whole flow, even
 #       tool calling, runs offline and in tests.
 
@@ -141,6 +141,30 @@ class MockChat:
 def get_llm(provider: str) -> Llm:
     if provider == "mock":
         return Llm(chat=MockChat(), name="mock", raw=MockChat(), writer=MockChat())
+    if provider == "openrouter":
+        if not settings.openrouter_api_key:
+            raise EngineError("OPENROUTER_API_KEY is not set. Add it to backend/.env.")
+        from langchain_openai import ChatOpenAI
+
+        model = settings.openrouter_model
+        chat = ChatOpenAI(
+            model=model, api_key=settings.openrouter_api_key,
+            base_url="https://openrouter.ai/api/v1",
+            temperature=0.2, timeout=60, max_retries=0,
+        )
+        writer = ChatOpenAI(
+            model=model, api_key=settings.openrouter_api_key,
+            base_url="https://openrouter.ai/api/v1",
+            temperature=0.7, timeout=60, max_retries=0,
+        )
+        json_chat = chat.bind(response_format={"type": "json_object"})
+        return Llm(
+            chat=json_chat,
+            strict=json_chat,
+            name=f"openrouter:{model}",
+            raw=chat,
+            writer=writer,
+        )
     if provider == "groq":
         if not settings.groq_api_key:
             raise EngineError("GROQ_API_KEY is not set. Add it to backend/.env (free key from console.groq.com).")
@@ -178,12 +202,12 @@ def get_llm(provider: str) -> Llm:
 def _friendly_api_error(e: Exception) -> str:
     status = getattr(e, "status_code", None)
     if status in (401, 403):
-        return "The API key was rejected. Check GROQ_API_KEY in backend/.env."
+        return "The API key was rejected. Check the configured LLM API key in backend/.env."
     if status == 429:
         wait = retry_after_seconds(e)
-        when = f" Groq says to try again in about {int(wait // 60)} min {int(wait % 60)} s." if wait else ""
-        kind = "DAILY" if is_daily_limit(e) else "per-minute"
-        return f"Groq {kind} free-tier rate limit reached.{when} Groq's message: {str(e)[:300]}"
+        when = f" Try again in about {int(wait // 60)} min {int(wait % 60)} s." if wait else ""
+        kind = "DAILY" if is_daily_limit(e) else "rate"
+        return f"The LLM provider's {kind} limit was reached.{when} Provider message: {str(e)[:300]}"
     if status == 400:
         return f"The API rejected the request (bad request): {str(e)[:200]}"
     return f"The LLM call failed: {type(e).__name__}: {str(e)[:200]}"
@@ -193,7 +217,7 @@ MAX_WAIT_SECONDS = 70  # a per-minute limit clears within about a minute; longer
 
 
 def retry_after_seconds(e: Exception) -> float | None:
-    """How long Groq says to wait: the Retry-After header, else 'try again in 7.5s' / '2m30s' in the message."""
+    """How long the provider says to wait: Retry-After header, or a duration in its message."""
     headers = getattr(getattr(e, "response", None), "headers", None) or {}
     try:
         if headers.get("retry-after"):
@@ -246,7 +270,7 @@ class FallbackChat:
 
 
 class JsonModeFailed(EngineError):
-    """Groq's JSON mode refused to return the model's own answer because it was not valid JSON.
+    """The provider's JSON mode refused to return the model's own answer because it was not valid JSON.
     This is the model's slip, not our request's fault, so it is worth trying again."""
 
 
@@ -256,7 +280,7 @@ def invoke_with_retries(chat, messages, info, max_retries, base_delay, sleep):
             reply = chat.invoke(messages)
         except Exception as e:
             if getattr(e, "status_code", None) == 400 and "json_validate_failed" in str(e):
-                raise JsonModeFailed(f"Groq JSON mode rejected the model's output: {str(e)[:300]}")
+                raise JsonModeFailed(f"LLM JSON mode rejected the model's output: {str(e)[:300]}")
             retryable = getattr(e, "status_code", None) in RETRY_STATUS or type(e).__name__ in RETRY_ERROR_NAMES
             wait = retry_after_seconds(e) if getattr(e, "status_code", None) == 429 else None
             if is_daily_limit(e) or (wait is not None and wait > MAX_WAIT_SECONDS):
@@ -334,16 +358,18 @@ def call_structured(llm, schema, system, user, check=None,
 
 
 def call_text(model, name, system, user, check=None,
-              max_repairs=2, max_retries=3, base_delay=1.0, sleep=time.sleep):
+              max_repairs=2, max_retries=3, base_delay=1.0, sleep=time.sleep, fallback=None):
     """Like call_structured, but for free text (the script). The check function raises
     ValueError with a clear sentence; the model then gets that sentence and tries again."""
     messages = [SystemMessage(content=system), HumanMessage(content=user)]
     info = {"model": name, "tokens_in": 0, "tokens_out": 0, "attempts": 0, "retries": 0}
     last_problem = ""
+    last_text = ""
     for attempt in range(max_repairs + 1):
         info["attempts"] = attempt + 1
         reply = invoke_with_retries(model, messages, info, max_retries, base_delay, sleep)
         text = str(reply.content).strip()
+        last_text = text
         try:
             if check:
                 check(text)
@@ -352,6 +378,16 @@ def call_text(model, name, system, user, check=None,
             last_problem = str(e)[:500]
             messages.append(AIMessage(content=text))
             messages.append(HumanMessage(content=f"That version was rejected: {last_problem}\nWrite it again and fix that."))
+    if fallback and last_text:
+        shortened = fallback(last_text)
+        try:
+            if check:
+                check(shortened)
+        except ValueError as e:
+            last_problem = f"{last_problem}; sentence fallback was rejected: {e}"[:500]
+        else:
+            info["fallback_used"] = True
+            return shortened, info
     raise EngineError(f"The model could not write an acceptable version after {max_repairs + 1} tries. Last problem: {last_problem}")
 
 
