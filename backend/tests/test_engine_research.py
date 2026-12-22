@@ -281,7 +281,7 @@ def test_stops_at_the_checkpoint_then_resumes_without_redoing_work(db, tmp_path)
     assert steps == ["ingest", "transcribe", "analyse", "research", "playbooks", "script"]  # old steps kept
     research = second["research"]
     assert not research["skipped"] and research["targets"][0]["outcome"] == "evidence_found"
-    saved = json.loads((tmp_path / "runs" / "talk" / "research.json").read_text())
+    saved = json.loads((tmp_path / "runs" / "talk" / "research.json").read_text(encoding="utf-8"))
     assert saved["targets"][0]["evidence"][0]["id"].startswith(("quran:", "hadith:"))
     research_entry = second["trace"][3]
     assert research_entry["tool_calls"] and research_entry["tokens_in"] > 0

@@ -83,7 +83,7 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
         run_dir.mkdir(parents=True, exist_ok=True)
         clip = Path(state["clip"])
         info = probe(clip)
-        (run_dir / "info.json").write_text(info.model_dump_json(indent=2))
+        (run_dir / "info.json").write_text(info.model_dump_json(indent=2), encoding="utf-8")
         audio = extract_audio(clip, run_dir / "audio.wav")
         return {"info": info.model_dump(), "audio": str(audio)}
 
@@ -92,27 +92,30 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
         transcript = transcribe(Path(state["audio"]), provider=asr)
         run_dir = Path(state["run_dir"])
         run_dir.mkdir(parents=True, exist_ok=True)
-        (run_dir / "transcript.json").write_text(transcript.model_dump_json(indent=2))
+        (run_dir / "transcript.json").write_text(transcript.model_dump_json(indent=2), encoding="utf-8")
         return {"transcript": transcript.model_dump(), "_info": {"model": asr}}
 
     @traced("analyse")
     def analyse_step(state: State):
         transcript = Transcript(**state["transcript"])
         analysis, info = analyse(transcript, llm, domain=domain)
-        (Path(state["run_dir"]) / "analysis.json").write_text(analysis.model_dump_json(indent=2))
+        (Path(state["run_dir"]) / "analysis.json").write_text(
+            analysis.model_dump_json(indent=2), encoding="utf-8")
         return {"analysis": analysis.model_dump(mode="json"), "_info": info}
 
     @traced("research")
     def research_step(state: State):
         result, info = run_research(Analysis(**state["analysis"]), state["output_type"], domain, llm)
-        (Path(state["run_dir"]) / "research.json").write_text(result.model_dump_json(indent=2))
+        (Path(state["run_dir"]) / "research.json").write_text(
+            result.model_dump_json(indent=2), encoding="utf-8")
         return {"research": result.model_dump(mode="json"), "_info": info}
 
     @traced("research")
     def skip_research_step(state: State):
         _, reason, _ = research_decision(domain, state["output_type"], Analysis(**state["analysis"]))
         result = ResearchResult(skipped=True, reason=reason)
-        (Path(state["run_dir"]) / "research.json").write_text(result.model_dump_json(indent=2))
+        (Path(state["run_dir"]) / "research.json").write_text(
+            result.model_dump_json(indent=2), encoding="utf-8")
         return {"research": result.model_dump(mode="json"), "_info": {"status": "skipped", "error": None}}
 
     @traced("playbooks")
@@ -130,7 +133,7 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
             [Playbook(**p) for p in state.get("playbooks", [])], state.get("playbook_warnings", []),
             llm, state.get("target_seconds", 75))
         run_dir = Path(state["run_dir"])
-        (run_dir / "script.json").write_text(script.model_dump_json(indent=2))
+        (run_dir / "script.json").write_text(script.model_dump_json(indent=2), encoding="utf-8")
         (run_dir / "script.txt").write_text(format_script(script), encoding="utf-8")
         return {"script": script.model_dump(mode="json"), "_info": info}
 

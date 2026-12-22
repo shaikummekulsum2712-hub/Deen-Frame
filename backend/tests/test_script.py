@@ -26,7 +26,7 @@ from engine.playbooks import GENERAL_PLAYBOOK, distill, find_playbooks, save_pla
 from engine.reference import clean_caption_text, fetch_transcript, youtube_id
 from engine.run import run_pipeline
 from engine.schemas import Analysis, Playbook, ScriptPlan
-from engine.script import build_scenes, plan_check, run_script, text_check
+from engine.script import MAX_SCRIPT_EVIDENCE, build_scenes, plan_check, run_script, text_check
 from engine.textcheck import numbers_in, shared_run
 from tests.test_engine_graph import make_clip
 
@@ -168,6 +168,17 @@ def test_plan_check_rules():
     for message, points in bad_cases.items():
         with pytest.raises(ValueError, match=message):
             check(plan(points))
+
+
+def test_plan_check_limits_distinct_evidence_sources():
+    evidence = {f"quran:2:{n}": {} for n in range(1, MAX_SCRIPT_EVIDENCE + 2)}
+    points = [
+        pt("p1", "reasoning"),
+        pt("p2", "fact", list(evidence)),
+        pt("p3", "concession"),
+    ]
+    with pytest.raises(ValueError, match="no more than 3 distinct evidence_ids"):
+        plan_check(evidence)(plan(points))
 
 
 FACT_PLAN = plan(GOOD)

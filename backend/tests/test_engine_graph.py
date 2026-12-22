@@ -31,7 +31,7 @@ def test_full_run_with_mock_providers(tmp_path):
     run_dir = tmp_path / "runs" / "sample"
     for name in ("info.json", "audio.wav", "transcript.json", "analysis.json", "trace.json"):
         assert (run_dir / name).exists()
-    saved_trace = json.loads((run_dir / "trace.json").read_text())
+    saved_trace = json.loads((run_dir / "trace.json").read_text(encoding="utf-8"))
     assert saved_trace[0]["step"] == "ingest"
     assert saved_trace[0]["seconds"] >= 0
 

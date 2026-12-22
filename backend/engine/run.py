@@ -51,7 +51,7 @@ def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock
                 raise EngineError(f"Nothing to rewrite: {research_path} is missing. Run once with --resume --output-type first.")
             state["research"] = json.loads(research_path.read_text(encoding="utf-8"))
         trace_path = run_dir / "trace.json"
-        old_trace = json.loads(trace_path.read_text()) if trace_path.exists() else []
+        old_trace = json.loads(trace_path.read_text(encoding="utf-8")) if trace_path.exists() else []
     if output_type:
         state["output_type"] = output_type
 
@@ -61,7 +61,7 @@ def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock
     new_steps = {t["step"] for t in final.get("trace", [])}
     final["trace"] = [t for t in old_trace if t["step"] not in new_steps] + final.get("trace", [])
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "trace.json").write_text(json.dumps(final["trace"], indent=2))
+    (run_dir / "trace.json").write_text(json.dumps(final["trace"], indent=2), encoding="utf-8")
     final["run_dir"] = str(run_dir)
     return final
 

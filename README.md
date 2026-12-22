@@ -25,7 +25,7 @@ Needs Python 3.11+ and a Supabase project.
 cd backend
 python -m venv .venv
 .venv\Scripts\activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 copy .env.example .env      # then paste your Supabase DATABASE_URL into .env
 
 # 3. run the API
@@ -52,7 +52,7 @@ cd backend
 python -m engine.run path\to\clip.mp4
 
 # real transcript with Whisper + real analysis with Groq:
-pip install -r requirements-engine.txt
+python -m pip install -r requirements-engine.txt
 # put GROQ_API_KEY=... in backend\.env first (free key from console.groq.com)
 python -m engine.run path\to\clip.mp4 --asr faster-whisper --llm groq
 ```
@@ -124,7 +124,7 @@ attacks, what it honestly concedes, which analogies it uses, how it opens and cl
 ```powershell
 cd backend
 python -m loaders.seed_playbooks                       # 4 starter playbooks (once)
-pip install -r requirements-engine.txt                 # includes youtube-transcript-api
+python -m pip install -r requirements-engine.txt       # includes youtube-transcript-api
 python -m loaders.add_playbook "https://youtu.be/..." --llm groq   # learn from a video you like
 python -m loaders.add_playbook captions.txt --llm groq             # or from a saved transcript
 python -m loaders.add_playbook --list

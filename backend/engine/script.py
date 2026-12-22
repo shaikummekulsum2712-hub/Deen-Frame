@@ -33,6 +33,7 @@ VERSE_WORDS_PER_SECOND = 2.3
 VERSE_PAUSE_SECONDS = 1.0
 LONG_EVIDENCE_WORDS = 60
 EVIDENCE_COPY_RUN = 6  # the writer may not repeat 6 words in a row of verse or hadith wording
+MAX_SCRIPT_EVIDENCE = 3
 SHOW = re.compile(r"\[SHOW ((?:quran|hadith):[^\]\s]+)\]")
 
 MODES = {
@@ -63,6 +64,7 @@ Rules:
 - Never invent history, statistics, quotes or scholar names. If it is not in the evidence list, it is not a fact.
 - A fact point may only claim what its cited text actually says. Read the evidence text: if it does not
   state the point, do not cite it for that point.
+- Use no more than {max_evidence} distinct evidence_ids across the plan; choose the strongest sources.
 - The reference playbook shows STRUCTURE only. Do not reuse any facts from it.
 Mode: {mode_rules}"""
 
@@ -125,6 +127,9 @@ def plan_check(evidence: dict):
         ids = [p.id for p in plan.points]
         if len(ids) != len(set(ids)):
             raise ValueError("point ids must be unique")
+        evidence_ids = {i for p in plan.points for i in p.evidence_ids}
+        if len(evidence_ids) > MAX_SCRIPT_EVIDENCE:
+            raise ValueError(f"use no more than {MAX_SCRIPT_EVIDENCE} distinct evidence_ids; choose the strongest sources")
         if not 3 <= len(plan.points) <= 6:
             raise ValueError("use 3 to 6 points")
         if sum(p.kind == "concession" for p in plan.points) != 1:
@@ -229,7 +234,9 @@ def run_script(analysis: Analysis, output_type: str, research: dict | None, play
     user = (f"QUESTION AND CLAIMS:\n{question}\n\nEVIDENCE (the only facts you may use):\n{evidence_listing(evidence)}\n\n"
             f"REFERENCE PLAYBOOK (structure only):\n{playbook_block}")
     plan, info_plan = call_structured(
-        llm, ScriptPlan, PLAN_SYSTEM.format(mode_rules=MODE_RULES[mode]), user, check=plan_check(evidence))
+        llm, ScriptPlan,
+        PLAN_SYSTEM.format(mode_rules=MODE_RULES[mode], max_evidence=MAX_SCRIPT_EVIDENCE),
+        user, check=plan_check(evidence))
 
     # how many words are left for talking once the verses are read aloud
     verse_seconds = sum(
@@ -240,8 +247,14 @@ def run_script(analysis: Analysis, output_type: str, research: dict | None, play
     # 2 WRITE
     writer = llm.writer or llm.raw
     check = text_check(evidence, plan, allowed, word_budget)
+    required_show_ids = list(dict.fromkeys(
+        i for p in plan.points if p.kind == "fact" for i in p.evidence_ids
+    ))
+    required_show_lines = "\n".join(f"[SHOW {i}]" for i in required_show_ids) or "None"
     write_user = (f"PLAN:\n{plan.model_dump_json(indent=1)}\n\n"
-                  f"EVIDENCE (for context only, the video shows the text, you must not repeat it):\n{evidence_listing(evidence)}")
+                  f"EVIDENCE (for context only, the video shows the text, you must not repeat it):\n{evidence_listing(evidence)}"
+                  f"\n\nMANDATORY [SHOW] LINES (copy each exact line once, on its own line, after the relevant fact):\n"
+                  f"{required_show_lines}")
     draft, info_write = call_text(
         writer, llm.name, WRITE_SYSTEM.format(persona=PERSONA, words=word_budget, mode_rules=MODE_RULES[mode],
                                               samples=SAMPLES, playbook=playbook_block),
