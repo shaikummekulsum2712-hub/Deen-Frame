@@ -49,12 +49,22 @@ class Claim(BaseModel):
     end: float | None = None
 
 
+class Speaker(BaseModel):
+    label: str = Field(description="Speaker A, Speaker B ...")
+    position: str = Field(description="what this person argues, in one sentence")
+
+
 class Analysis(BaseModel):
     main_topic: str
     neutral_summary: str = Field(description="what the clip says, without judging it")
     claims: list[Claim]
     suggested_output_types: list[OutputType]
     unclear_parts: list[str] = []
+    # debate understanding (optional so older saved analysis.json files still load)
+    speakers: list[Speaker] = Field(default=[], description="who argues what; the transcript has no speaker labels")
+    main_claim: str = Field(default="", description="the one claim that matters most to answer")
+    weakest_point: str = Field(default="", description="the weakest step in the argument being answered")
+    terms_to_clarify: list[str] = Field(default=[], description="words the debate uses loosely or mixes up")
 
 
 # ---- step 4: research ------------------------------------------------------------
@@ -122,7 +132,7 @@ class Playbook(BaseModel):
 
 class PlanPoint(BaseModel):
     id: str = Field(description="p1, p2, ...")
-    kind: Literal["fact", "reasoning", "belief", "concession"]
+    kind: Literal["fact", "reasoning", "belief", "concession", "background"]
     idea: str = Field(max_length=400, description="the point in one or two plain sentences")
     evidence_ids: list[str] = Field(default=[], description="from the evidence list; required for fact points")
 
@@ -143,6 +153,20 @@ class Audit(BaseModel):
     unsupported: list[Unsupported] = []
 
 
+class Cutaway(BaseModel):
+    start: float
+    end: float
+    text: str
+
+
+class Cutaways(BaseModel):
+    class Item(BaseModel):
+        scene: int = Field(description="index of a talk scene")
+        segments: list[int] = Field(description="indexes of transcript segments to show")
+
+    items: list[Item] = []
+
+
 class ScriptScene(BaseModel):
     kind: Literal["talk", "verse"]
     text: str  # what is spoken. For a verse scene this is the translation from the database.
@@ -151,6 +175,8 @@ class ScriptScene(BaseModel):
     reference: str | None = None  # shown on screen, e.g. "Quran 2:256"
     arabic: str | None = None  # shown on screen
     credit: str | None = None  # shown on screen / in the description
+    verify: list[str] = []  # things a human must check before publishing (talk scenes)
+    cutaways: list[Cutaway] = []  # moments of the original clip to show during this scene
 
 
 class Script(BaseModel):

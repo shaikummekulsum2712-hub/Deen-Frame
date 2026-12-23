@@ -25,6 +25,13 @@ Rules:
 - quoted_text must be copied EXACTLY from the transcript, word for word.
 - Keep any verse, chapter or hadith numbers the speaker mentioned exactly as spoken in normalised_text,
   even if they look wrong (speech-to-text mishears numbers). Say so in unclear_parts.
+- The transcript has NO speaker labels. If it looks like a conversation or debate, infer the speakers
+  from the content (who asks, who answers, who objects), call them Speaker A, Speaker B, and say what each
+  argues in speakers. If you cannot tell who said something, say so in unclear_parts. Never attribute a
+  claim to the wrong side.
+- main_claim: the one claim that matters most to answer. weakest_point: the single weakest step in the
+  argument being answered (a confusion of terms, a leap, a false premise), in your own words.
+  terms_to_clarify: words the speakers use loosely or mix up. Leave these empty if there is nothing real.
 - Leave start and end empty.
 - suggested_output_types may only contain values from this exact list: respectful_rebuttal,
   fact_check, educational_explanation, myth_vs_fact, commentary, summary.

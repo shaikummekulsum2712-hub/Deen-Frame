@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:5173"]
     openrouter_api_key: str = ""
     openrouter_model: str = "openai/gpt-4o-mini"
+    # a stronger model just for planning and writing the script (analysis and research stay on the
+    # cheaper one above). Empty = use openrouter_model for everything. Pin a named model: the
+    # "openrouter/free" router can switch models between runs.
+    openrouter_script_model: str = ""
     # Groq remains available with --llm groq.
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"

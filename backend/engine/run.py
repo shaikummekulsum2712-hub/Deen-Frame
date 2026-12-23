@@ -26,7 +26,7 @@ from engine.trace import format_trace
 
 def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock",
                  domain: str = "islamic", output_type: str | None = None, resume: bool = False,
-                 rewrite: bool = False, target_seconds: int = 75) -> dict:
+                 rewrite: bool = False, target_seconds: int = 90) -> dict:
     valid_types = [t.value for t in OutputType]
     if output_type and output_type not in valid_types:
         raise EngineError(f"Unknown output type '{output_type}'. Choose one of: {', '.join(valid_types)}")
@@ -94,7 +94,7 @@ def main():
     parser.add_argument("--output-type", default=None, help="chosen after reviewing the analysis")
     parser.add_argument("--resume", action="store_true", help="reuse the saved transcript and analysis")
     parser.add_argument("--rewrite", action="store_true", help="redo only the script (reuses saved research)")
-    parser.add_argument("--seconds", type=int, default=75, help="target video length in seconds")
+    parser.add_argument("--seconds", type=int, default=90, help="target video length in seconds")
     parser.add_argument("--out", type=Path, default=Path("../storage/runs"))
     args = parser.parse_args()
     try:

@@ -131,7 +131,7 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
         script, info = run_script(
             Analysis(**state["analysis"]), state["output_type"], state.get("research"),
             [Playbook(**p) for p in state.get("playbooks", [])], state.get("playbook_warnings", []),
-            llm, state.get("target_seconds", 75))
+            llm, state.get("target_seconds", 90), state.get("transcript"))
         run_dir = Path(state["run_dir"])
         (run_dir / "script.json").write_text(script.model_dump_json(indent=2), encoding="utf-8")
         (run_dir / "script.txt").write_text(format_script(script), encoding="utf-8")

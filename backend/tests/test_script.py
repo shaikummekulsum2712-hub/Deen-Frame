@@ -26,10 +26,7 @@ from engine.playbooks import GENERAL_PLAYBOOK, distill, find_playbooks, save_pla
 from engine.reference import clean_caption_text, fetch_transcript, youtube_id
 from engine.run import run_pipeline
 from engine.schemas import Analysis, Playbook, ScriptPlan
-from engine.script import (
-    MAX_SCRIPT_EVIDENCE, build_scenes, evidence_listing, plan_check, run_script,
-    text_check, truncate_to_complete_sentences,
-)
+from engine.script import MAX_SCRIPT_EVIDENCE, build_scenes, format_script, plan_check, run_script, text_check
 from engine.textcheck import numbers_in, shared_run
 from tests.test_engine_graph import make_clip
 
@@ -154,19 +151,20 @@ def pt(i, kind, ids=(), idea="an idea"):
     return {"id": i, "kind": kind, "idea": idea, "evidence_ids": list(ids)}
 
 
-GOOD = [pt("p1", "reasoning"), pt("p2", "fact", ["quran:2:256"]), pt("p3", "concession")]
+GOOD = [pt("p1", "reasoning"), pt("p2", "fact", ["quran:2:256"]), pt("p3", "belief"), pt("p4", "concession")]
 
 
 def test_plan_check_rules():
     check = plan_check(EVIDENCE)
     check(plan(GOOD))
     bad_cases = {
-        "lists no evidence": [pt("p1", "reasoning"), pt("p2", "fact"), pt("p3", "concession")],
-        "not in the evidence": [pt("p1", "reasoning"), pt("p2", "fact", ["quran:9:9"]), pt("p3", "concession")],
-        "exactly one concession": [pt("p1", "reasoning"), pt("p2", "concession"), pt("p3", "concession")],
-        "at least one reasoning": [pt("p1", "belief"), pt("p2", "fact", ["quran:2:256"]), pt("p3", "concession")],
-        "numbers": [pt("p1", "reasoning", idea="for 1400 years people did this"), pt("p2", "belief"), pt("p3", "concession")],
-        "3 to 6": [pt("p1", "reasoning"), pt("p3", "concession")],
+        "lists no evidence": [pt("p1", "reasoning"), pt("p2", "fact"), pt("p3", "belief"), pt("p4", "concession")],
+        "not in the evidence": [pt("p1", "reasoning"), pt("p2", "fact", ["quran:9:9"]), pt("p3", "belief"), pt("p4", "concession")],
+        "exactly one concession": [pt("p1", "reasoning"), pt("p2", "belief"), pt("p3", "concession"), pt("p4", "concession")],
+        "at least one reasoning": [pt("p1", "belief"), pt("p2", "fact", ["quran:2:256"]), pt("p3", "belief"), pt("p4", "concession")],
+        "numbers": [pt("p1", "reasoning", idea="for 1400 years people did this"), pt("p2", "belief"), pt("p3", "belief"), pt("p4", "concession")],
+        "4 to 8": [pt("p1", "reasoning"), pt("p3", "concession")],
+        "at most 3 background": [pt("p1", "reasoning"), pt("p2", "background"), pt("p3", "background"), pt("p4", "background"), pt("p5", "background"), pt("p6", "concession")],
     }
     for message, points in bad_cases.items():
         with pytest.raises(ValueError, match=message):
@@ -187,26 +185,14 @@ def test_plan_check_limits_distinct_evidence_sources():
         plan_check(evidence)(plan(points))
 
 
-def test_plan_check_limits_sourced_facts():
-    points = [
-        pt("p1", "reasoning"),
-        pt("p2", "fact", ["quran:2:256"]),
-        pt("p3", "fact", ["quran:2:256"]),
-        pt("p4", "concession"),
-    ]
-    with pytest.raises(ValueError, match="no more than 1 fact point"):
-        plan_check(EVIDENCE)(plan(points))
-
-
-def test_evidence_listing_puts_short_sources_first():
-    evidence = {
-        "quran:long": {"reference": "Quran 1:1", "translation": "a long source with many words"},
-        "quran:short": {"reference": "Quran 2:2", "translation": "a short source"},
-    }
-
-    listing = evidence_listing(evidence, with_text=False)
-
-    assert listing.index("[quran:short]") < listing.index("[quran:long]")
+def test_background_points_are_allowed_but_need_a_verify_line():
+    pts = GOOD + [pt("p5", "background", idea="how classical commentators read the verse")]
+    plan_check(EVIDENCE)(plan(pts))
+    check = text_check(EVIDENCE, plan(pts), allowed_numbers={"2", "256"}, word_budget=40)
+    body = f"{TALK}\n[SHOW quran:2:256]\nThat is freedom."
+    with pytest.raises(ValueError, match="background point"):
+        check(body)
+    check(body + "\n[VERIFY check how the commentators read it]")
 
 
 FACT_PLAN = plan(GOOD)
@@ -224,37 +210,18 @@ def test_text_check_rules():
         "numbers that are not in the sources": f"{TALK} For 1400 years.\n[SHOW quran:2:256]",
         "Write more": "[SHOW quran:2:256]\nShort.",
         "middle of a sentence": f"{TALK} and then it\n[SHOW quran:2:256]\nso it",
-        "Rewrite it in 30 words or fewer": (TALK + " ") * 4 + "\n[SHOW quran:2:256]",
+        "Tighten it": (TALK + " ") * 4 + "\n[SHOW quran:2:256]",
     }
     for message, text in cases.items():
         with pytest.raises(ValueError, match=re.escape(message)):
             check(text)
 
 
-def test_text_check_enforces_the_spoken_word_budget():
+def test_longer_scripts_are_fine_up_to_a_point():
     check = text_check(EVIDENCE, FACT_PLAN, allowed_numbers={"2", "256"}, word_budget=40)
-    text = " ".join(["word"] * 40 + ["word."]) + "\n[SHOW quran:2:256]"
-
-    with pytest.raises(ValueError, match="hard limit 40"):
-        check(text)
-
-
-def test_truncation_keeps_complete_sentences_and_show_lines():
-    text = (
-        "The question is whether a commitment is chosen freely or imposed on someone. "
-        "People can value a practice while still rejecting pressure from others. "
-        "Those are not the same thing. "
-        "The distinction matters for everyone watching this. "
-        "Let us judge the idea fairly and clearly.\n[SHOW quran:2:256]"
-    )
-
-    shortened = truncate_to_complete_sentences(text, 40)
-    talk = " ".join(line for line in shortened.splitlines() if not line.startswith("[SHOW "))
-
-    assert len(talk.split()) <= 40
-    assert "The distinction matters" in talk
-    assert "Let us judge" not in talk
-    assert "[SHOW quran:2:256]" in shortened
+    check(" ".join(["word"] * 60 + ["word."]) + "\n[SHOW quran:2:256]")  # 1.5x the target is accepted
+    with pytest.raises(ValueError, match="Tighten it"):
+        check(" ".join(["word"] * 70 + ["word."]) + "\n[SHOW quran:2:256]")
 
 
 def test_build_scenes_uses_database_text_for_verses():
@@ -284,27 +251,9 @@ def test_writer_that_types_verse_wording_is_corrected():
     assert chat.seen.count("WRITE") == 1 and info["attempts"] == 5
 
 
-def test_overlong_writer_output_is_trimmed_after_retries():
-    overlong = (
-        "The question is whether a commitment is chosen freely or imposed on someone. "
-        "People can value a practice while still rejecting pressure from others. "
-        "Those are not the same thing. "
-        "The distinction matters for everyone watching this. "
-        "Let us judge the idea fairly and clearly.\n[SHOW quran:2:256]"
-    )
-    llm, _ = llm_with(WRITE=[overlong, overlong, overlong])
-
-    script, _ = run_script(ANALYSIS, "myth_vs_fact", RESEARCH, [], [], llm)
-
-    talk = " ".join(scene.text for scene in script.scenes if scene.kind == "talk")
-    assert len(talk.split()) <= 40
-    assert any(scene.kind == "verse" for scene in script.scenes)
-    assert any("trimmed at a sentence boundary" in warning for warning in script.warnings)
-
-
 def test_plan_that_cites_unretrieved_evidence_is_corrected():
     bad = {"verdict": "v", "hook": "h", "punchline": "p",
-           "points": [pt("p1", "reasoning"), pt("p2", "fact", ["quran:9:9"]), pt("p3", "concession")]}
+           "points": [pt("p1", "reasoning"), pt("p2", "fact", ["quran:9:9"]), pt("p3", "belief"), pt("p4", "concession")]}
     llm, _ = llm_with(PLAN=[json.dumps(bad)])
     script, info = run_script(ANALYSIS, "myth_vs_fact", RESEARCH, [], [], llm)
     assert info["attempts"] == 5 and any(s.kind == "verse" for s in script.scenes)
@@ -492,3 +441,50 @@ def test_script_step_never_uses_the_fallback_model():
     llm = Llm(chat=fallback_chat, name="x", raw=chat, writer=chat, strict=chat)
     run_script(ANALYSIS, "myth_vs_fact", RESEARCH, [], [], llm)
     assert fallback_chat.seen == [] and not hasattr(fallback_chat, "used")  # strict chat did the planning and audit
+
+
+# ---- verify flags, cutaways, debate understanding ---------------------------------------
+
+
+def test_verify_lines_attach_to_the_talk_before_them_and_show_in_the_text():
+    text = f"{TALK}\n[VERIFY check what the commentators said]\n[SHOW quran:2:256]\nThe end of it all."
+    scenes, _ = build_scenes(text, EVIDENCE)
+    assert scenes[0].verify == ["check what the commentators said"] and scenes[2].verify == []
+    from engine.schemas import Script
+    script = Script(mode="m", verdict="v", scenes=scenes, total_seconds=1, target_seconds=1,
+                    playbooks_used=[], used_general_playbook=True)
+    assert "VERIFY BEFORE PUBLISHING" in format_script(script) and "commentators" in format_script(script)
+
+
+TRANSCRIPT = {"segments": [{"start": 0.0, "end": 3.0, "text": " You need the Bible to prove it. "},
+                           {"start": 3.0, "end": 6.0, "text": " I do not need a Bible to be Muslim. "}]}
+
+
+def test_cutaways_link_scenes_to_real_clip_moments():
+    script, info = run_script(ANALYSIS, "myth_vs_fact", RESEARCH, [], [], get_llm("mock"), transcript=TRANSCRIPT)
+    first = script.scenes[0]
+    assert [c.text for c in first.cutaways] == ["You need the Bible to prove it."]
+    assert (first.cutaways[0].start, first.cutaways[0].end) == (0.0, 3.0)
+    assert info["attempts"] == 5  # plan, write, polish, audit, cutaways
+
+
+def test_cutaway_with_a_made_up_segment_is_rejected_then_corrected():
+    bad = json.dumps({"items": [{"scene": 0, "segments": [99]}]})
+    llm, chat = llm_with(CUTAWAY=[bad])
+    script, _ = run_script(ANALYSIS, "myth_vs_fact", RESEARCH, [], [], llm, transcript=TRANSCRIPT)
+    assert chat.seen.count("CUTAWAY") == 1 and script.scenes[0].cutaways  # repaired answer used
+
+
+def test_cutaway_failure_is_only_a_warning():
+    bad = json.dumps({"items": [{"scene": 1, "segments": [0]}]})  # scene 1 is a verse, not a talk scene
+    llm, _ = llm_with(CUTAWAY=[bad, bad, bad])
+    script, _ = run_script(ANALYSIS, "myth_vs_fact", RESEARCH, [], [], llm, transcript=TRANSCRIPT)
+    assert any("cutaways" in w for w in script.warnings) and script.scenes
+
+
+def test_old_analysis_files_without_debate_fields_still_load():
+    from engine.script import debate_block
+    block = debate_block(ANALYSIS)
+    assert "Topic:" in block and "Weakest point" not in block
+    rich = Analysis(**{**ANALYSIS.model_dump(), "weakest_point": "mixes up Torah and Bible", "speakers": [{"label": "Speaker A", "position": "x"}]})
+    assert "Weakest point of the argument: mixes up Torah and Bible" in debate_block(rich)

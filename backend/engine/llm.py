@@ -70,6 +70,7 @@ class Llm:
     raw: object = None  # the plain model, used for tool calling (it needs .bind_tools)
     writer: object = None  # plain model with a warmer temperature, for writing the script
     strict: object = None  # JSON-mode model that never falls back to the small model (used for the script)
+    script_name: str = ""  # label for the script step's model when it differs from name
 
 
 def _usage(messages, content: str) -> dict:
@@ -108,11 +109,12 @@ class MockChat:
         elif "TASK: DISTILL" in system:
             content = MOCK_PLAYBOOK
         elif "TASK: PLAN" in system:
-            ids = re.findall(r"\[((?:quran|hadith):[^\]]+)\]", str(messages[1].content))  # the original request
+            ids = re.findall(r"\[((?:quran|hadith):[^\]]+)\][^\n(]*\((?:supports|partially_supports|contradicts);", str(messages[1].content))  # evidence that states a point
             points = [{"id": "p1", "kind": "reasoning", "idea": "Everyone follows some authority, so the real question is whether it was chosen.", "evidence_ids": []}]
             if ids:
                 points.append({"id": "p2", "kind": "fact", "idea": "The text itself speaks to this.", "evidence_ids": [ids[0]]})
             points.append({"id": "p3", "kind": "concession", "idea": "Some people do face pressure, and that is wrong.", "evidence_ids": []})
+            points.append({"id": "p5", "kind": "reasoning", "idea": "A rule followed by choice is different from a rule imposed.", "evidence_ids": []})
             points.append({"id": "p4", "kind": "belief", "idea": "Muslims believe their obedience is a free choice.", "evidence_ids": []})
             content = json.dumps({"verdict": "It is a choice, not a cage.", "hook": "Slaves to their religion? Let's flip that.",
                                   "points": points, "punchline": "Choosing who you follow is called freedom."})
@@ -131,6 +133,8 @@ class MockChat:
                 while sum(len(l.split()) for l in lines if not l.startswith("[")) < want * 0.8:
                     lines.insert(-1, "That is the whole point, and it matters more than most people think.")
                 content = "\n".join(lines)
+        elif "TASK: CUTAWAY" in system:
+            content = '{"items": [{"scene": 0, "segments": [0]}]}'
         elif "TASK: AUDIT" in system:
             content = '{"unsupported": []}'
         else:
@@ -158,12 +162,21 @@ def get_llm(provider: str) -> Llm:
             temperature=0.7, timeout=60, max_retries=0,
         )
         json_chat = chat.bind(response_format={"type": "json_object"})
+        script_model = settings.openrouter_script_model or model
+        strict, script_writer = json_chat, writer
+        if script_model != model:  # a stronger model only for planning and writing the script
+            big = ChatOpenAI(model=script_model, api_key=settings.openrouter_api_key,
+                             base_url="https://openrouter.ai/api/v1", temperature=0.2, timeout=120, max_retries=0)
+            strict = big.bind(response_format={"type": "json_object"})
+            script_writer = ChatOpenAI(model=script_model, api_key=settings.openrouter_api_key,
+                                       base_url="https://openrouter.ai/api/v1", temperature=0.7, timeout=120, max_retries=0)
         return Llm(
             chat=json_chat,
-            strict=json_chat,
+            strict=strict,
             name=f"openrouter:{model}",
+            script_name=f"openrouter:{script_model}",
             raw=chat,
-            writer=writer,
+            writer=script_writer,
         )
     if provider == "groq":
         if not settings.groq_api_key:
@@ -279,7 +292,7 @@ def invoke_with_retries(chat, messages, info, max_retries, base_delay, sleep):
         try:
             reply = chat.invoke(messages)
         except Exception as e:
-            if getattr(e, "status_code", None) == 400 and "json_validate_failed" in str(e):
+            if getattr(e, "status_code", None) == 400 and ("json_validate_failed" in str(e) or "response_format" in str(e)):
                 raise JsonModeFailed(f"LLM JSON mode rejected the model's output: {str(e)[:300]}")
             retryable = getattr(e, "status_code", None) in RETRY_STATUS or type(e).__name__ in RETRY_ERROR_NAMES
             wait = retry_after_seconds(e) if getattr(e, "status_code", None) == 429 else None

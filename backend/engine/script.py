@@ -1,30 +1,36 @@
 # WHAT: Step 6 (script). Turns the analysis, the research evidence and a playbook into the
 #       spoken script, as scenes: "talk" scenes (what the narrator says) and "verse" scenes
 #       (Arabic and English on screen, English read aloud, straight from the database).
-# WHY:  A convincing video needs free, natural writing, but facts must stay grounded. So the
-#       work is split in four, each with its own job and its own check:
-#         1 PLAN   (structured): the verdict, the hook, and 3-6 points, each labelled
-#                  fact / reasoning / belief / concession. A fact MUST point to evidence we
-#                  retrieved. Reasoning (analogies, common sense) is free but may add no
-#                  new facts or numbers. Belief is worded as what Muslims believe.
-#         2 WRITE  (free text, warmer model): the spoken script following the plan. Verses
-#                  are only requested with a line [SHOW quran:2:256]. The writer never
-#                  writes verse or hadith wording, and code rejects it if it does.
-#         3 POLISH (free text): a second pass for the ear, shorter and more natural.
-#         4 AUDIT  (structured): an LLM lists any sentence that states a fact the plan did
-#                  not support. Those go to you in needs_review. They do not block the run.
-#       Everything an LLM could get wrong in a way that matters is checked by plain code:
-#       markers, copied evidence wording, invented numbers, length.
-# HOW:  run_script() does the four calls and returns a Script (scenes with seconds) plus one
-#       merged trace info. Timing is words / speaking speed, an estimate until real audio
-#       exists. The script is only a draft: the pipeline stops after it so you can edit.
+#       Each talk scene also lists moments of the ORIGINAL clip to cut away to.
+# WHY:  A convincing video needs free, natural writing, but facts must stay grounded, and the
+#       person publishing has no scholar to check. So the work is split into steps, each with
+#       its own job and its own check:
+#         1 PLAN   (structured): verdict, hook and 4-8 points, each labelled
+#                  fact        needs evidence we retrieved (a verse or hadith)
+#                  reasoning   logic, analogy, common sense; no new facts or numbers
+#                  belief      worded as what Muslims believe
+#                  background  a historical or scholarly point that is NOT in our sources. It
+#                              may be said, but is flagged [VERIFY] so a human checks it
+#                  concession  one honest point the other side gets right
+#         2 WRITE  (free text, warmer model): the spoken script. Verses are only requested
+#                  with [SHOW quran:2:256]; code rejects verse or hadith wording the model
+#                  types itself. Every background point must be followed by [VERIFY note].
+#         3 POLISH (free text): a second pass for the ear.
+#         4 AUDIT  (structured): lists sentences that state a fact nobody sourced -> needs_review.
+#         5 CUTAWAYS (structured): picks which original-clip segments to show under each talk
+#                  scene. Indexes are checked against the real transcript.
+#       The script can be as long as it needs to be: length is a target, not a hard cap
+#       (warning only above the 180 s Shorts limit).
+# HOW:  run_script() does the calls and returns a Script (scenes with estimated seconds) plus
+#       one merged trace info. Timing is words / speaking speed, an estimate until real audio
+#       exists. The run stops after this step so a human can review and edit the draft.
 
 import re
 from dataclasses import replace
 
 from engine.llm import call_structured, call_text, merge_info
 from engine.playbooks import GENERAL_PLAYBOOK, playbook_text
-from engine.schemas import Analysis, Audit, Script, ScriptPlan, ScriptScene
+from engine.schemas import Analysis, Audit, Cutaway, Cutaways, Script, ScriptPlan, ScriptScene
 from engine.style import PERSONA, SAMPLES
 from engine.textcheck import norm, numbers_in, shared_run
 
@@ -33,11 +39,14 @@ VERSE_WORDS_PER_SECOND = 2.3
 VERSE_PAUSE_SECONDS = 1.0
 LONG_EVIDENCE_WORDS = 60
 EVIDENCE_COPY_RUN = 6  # the writer may not repeat 6 words in a row of verse or hadith wording
-MAX_SCRIPT_EVIDENCE = 1
-MAX_SCRIPT_FACTS = 1
-MAX_TALK_WORDS = 40
-TARGET_TALK_WORDS = 30
+MAX_SCRIPT_EVIDENCE = 4
+MAX_BACKGROUND = 3
+MIN_WORD_RATIO = 0.6  # the script may be a bit shorter than the target
+MAX_WORD_RATIO = 1.6  # and much longer: longer is fine
+SHORTS_LIMIT_SECONDS = 180
+MAX_CUTAWAY_SEGMENTS = 120  # transcript segments shown to the cutaway step
 SHOW = re.compile(r"\[SHOW ((?:quran|hadith):[^\]\s]+)\]")
+VERIFY = re.compile(r"\[VERIFY ([^\]]+)\]")
 
 MODES = {
     "respectful_rebuttal": "verdict_first",
@@ -54,22 +63,26 @@ MODE_RULES = {
 }
 
 PLAN_SYSTEM = """TASK: PLAN
-You plan a short spoken video that answers a question. You do NOT write the script yet.
+You plan a spoken video for a Muslim educational channel that answers a clip. You do NOT write the script yet.
+First decide which side's claims need answering (usually the challenge to Islam, but a weak or mistaken point
+made by the Muslim speaker deserves an honest correction too). The input says who argues what, the weakest
+point of the argument and the terms that get mixed up: build the answer around them.
 Rules:
 - verdict: the answer in one plain sentence. hook: the first spoken line, about 20 words at most.
-- points: 3 to 6 ordered building blocks. Each has a kind:
+- points: 4 to 8 ordered building blocks. Each has a kind:
     fact        a statement that needs a source. It MUST list evidence_ids copied from the evidence list.
     reasoning   logic, an analogy or common sense. It must add NO new facts, names, dates, numbers or statistics.
     belief      what Muslims believe or why they hold it, worded as belief ("Muslims believe ...").
+    background  a historical or scholarly point that is NOT in the evidence list (for example what a classical
+                commentator said, or how a text is structured). It is allowed, but a human will verify it, so
+                use at most {max_background}, keep each one specific and well established, and never invent.
     concession  one honest point the other side gets right. Include exactly ONE.
 - Include at least one reasoning point.
-- Include no more than {max_facts} fact point; keep the answer concise.
+- Use no more than {max_evidence} distinct evidence_ids across the plan. Prefer verses that directly state the point.
 - Never claim proof for belief-level questions (God, revelation, prophethood). Give the reasons believers give.
-- Never invent history, statistics, quotes or scholar names. If it is not in the evidence list, it is not a fact.
-- A fact point may only claim what its cited text actually says. Read the evidence text: if it does not
-  state the point, do not cite it for that point.
-- Use no more than {max_evidence} distinct evidence_ids across the plan. Prefer the shortest directly
-  relevant source; do not choose a source just because it is short.
+- Never invent history, statistics, quotes or scholar names as facts. If it is not in the evidence list it is
+  not a fact point: make it a background point (flagged for checking) or leave it out.
+- A fact point may only claim what its cited text actually says. If the text does not state the point, do not cite it.
 - The reference playbook shows STRUCTURE only. Do not reuse any facts from it.
 Mode: {mode_rules}"""
 
@@ -82,8 +95,10 @@ Rules:
   NEVER write verse or hadith wording yourself, in quotes or as a close paraphrase.
 - Reasoning points: write freely in your own words, but add no numbers, dates, names or statistics.
 - Belief points: word them as what Muslims believe.
-- Aim for {target_words} spoken words or fewer and never exceed {max_words}. [SHOW] lines do not count.
-- Keep each spoken line concise; remove filler and repeated ideas.
+- Background points: say them plainly and carefully, then put a line [VERIFY what to check] directly after.
+  Every background point needs one such line. Never put a verse or hadith number in digits in the speech.
+- About {words} words of spoken text (the [SHOW] and [VERIFY] lines do not count). A little longer is fine,
+  but every line must earn its place.
 - {mode_rules}
 {samples}
 Reference playbook (structure and moves only, never its facts):
@@ -92,16 +107,23 @@ Reference playbook (structure and moves only, never its facts):
 POLISH_SYSTEM = """TASK: POLISH
 You edit a spoken script so it sounds natural when read aloud.
 Rules:
-- Keep every [SHOW ...] line exactly as it is, in the same order.
+- Keep every [SHOW ...] and [VERIFY ...] line exactly as it is, in the same order.
 - Keep the meaning. Add no new facts, names, dates, numbers or statistics.
 - Shorter sentences, direct "you", natural rhythm, one strong closing line. Cut filler.
-- Aim for {target_words} spoken words or fewer and never exceed {max_words}."""
+- Stay at about {words} words of spoken text."""
 
 AUDIT_SYSTEM = """TASK: AUDIT
 You audit a spoken script. List every sentence that states a FACT (history, science, statistics,
 what a person said or did, what a text says) that is not covered by a supported fact point in the plan.
+Sentences of a 'background' point are expected and already flagged for checking: do not list them.
 Analogies, common-sense reasoning, opinions, belief statements and questions are fine: do not list them.
 Copy each sentence exactly from the script. If everything is fine, return an empty list."""
+
+CUTAWAY_SYSTEM = """TASK: CUTAWAY
+You are the editor of a response video. For each TALK scene, choose up to 3 segments of the ORIGINAL clip
+(by their index) that the scene is answering, so the editor can show the exact moment. Choose only segments
+the scene really responds to, in the order they were said. A scene that answers nothing in particular gets none.
+Use only scene numbers and segment indexes from the input."""
 
 
 def collect_evidence(research: dict | None) -> dict:
@@ -117,38 +139,26 @@ def evidence_listing(evidence: dict, with_text: bool = True) -> str:
     if not evidence:
         return "none retrieved"
     lines = []
-    for i, e in sorted(evidence.items(), key=lambda pair: len(pair[1].get("translation", "").split())):
+    for i, e in evidence.items():
         text = f" ({e['stance']}; {e['relevance_note']}): {e['translation'][:300]}" if with_text else ""
         lines.append(f"[{i}] {e['reference']}{text}")
     return "\n".join(lines)
 
 
-def truncate_to_complete_sentences(text: str, max_words: int) -> str:
-    lines, show_lines = [], []
-    words = 0
-    limit_reached = False
-    for line in (line.strip() for line in text.splitlines()):
-        if not line:
-            continue
-        if SHOW.fullmatch(line):
-            if line not in show_lines:
-                show_lines.append(line)
-            if not limit_reached:
-                lines.append(line)
-            continue
-        if limit_reached:
-            continue
-        for sentence in re.findall(r'[^.!?]+[.!?]+(?:["\']+)?', line):
-            sentence = sentence.strip()
-            sentence_words = len(sentence.split())
-            if words + sentence_words > max_words:
-                limit_reached = True
-                break
-            lines.append(sentence)
-            words += sentence_words
-    for line in show_lines:
-        if line not in lines:
-            lines.append(line)
+def debate_block(analysis: Analysis) -> str:
+    lines = [f"Topic: {analysis.main_topic}"]
+    if analysis.main_claim:
+        lines.append(f"Main claim to answer: {analysis.main_claim}")
+    if analysis.weakest_point:
+        lines.append(f"Weakest point of the argument: {analysis.weakest_point}")
+    if analysis.terms_to_clarify:
+        lines.append("Terms that get mixed up: " + "; ".join(analysis.terms_to_clarify))
+    for s in analysis.speakers:
+        lines.append(f"{s.label} argues: {s.position}")
+    lines.append("Claims:")
+    lines += [f"- {c.normalised_text}" for c in analysis.claims[:8]]
+    if analysis.unclear_parts:
+        lines.append("Unclear parts of the transcript (do not state these as facts): " + "; ".join(analysis.unclear_parts))
     return "\n".join(lines)
 
 
@@ -158,52 +168,58 @@ def plan_check(evidence: dict):
             if p.kind == "fact":
                 for i in p.evidence_ids:
                     if i in evidence and evidence[i]["stance"] not in ("supports", "partially_supports", "contradicts"):
-                        raise ValueError(f"{p.id}: {i} is only background ({evidence[i]['stance']}), it does not state this point. Use a different source or make it a reasoning or belief point.")
+                        raise ValueError(f"{p.id}: {i} is only background ({evidence[i]['stance']}), it does not state this point. Use a different source or make it a reasoning, belief or background point.")
         ids = [p.id for p in plan.points]
         if len(ids) != len(set(ids)):
             raise ValueError("point ids must be unique")
         evidence_ids = {i for p in plan.points for i in p.evidence_ids}
         if len(evidence_ids) > MAX_SCRIPT_EVIDENCE:
             raise ValueError(f"use no more than {MAX_SCRIPT_EVIDENCE} distinct evidence_ids; choose the strongest sources")
-        if sum(p.kind == "fact" for p in plan.points) > MAX_SCRIPT_FACTS:
-            raise ValueError(f"use no more than {MAX_SCRIPT_FACTS} fact point; keep the script concise")
-        if not 3 <= len(plan.points) <= 6:
-            raise ValueError("use 3 to 6 points")
+        if not 4 <= len(plan.points) <= 8:
+            raise ValueError("use 4 to 8 points")
         if sum(p.kind == "concession" for p in plan.points) != 1:
             raise ValueError("include exactly one concession point")
         if not any(p.kind == "reasoning" for p in plan.points):
             raise ValueError("include at least one reasoning point")
+        if sum(p.kind == "background" for p in plan.points) > MAX_BACKGROUND:
+            raise ValueError(f"use at most {MAX_BACKGROUND} background points")
         for p in plan.points:
             if p.kind == "fact" and not p.evidence_ids:
-                raise ValueError(f"{p.id} is a fact but lists no evidence_ids. Cite evidence, or make it a reasoning or belief point.")
+                raise ValueError(f"{p.id} is a fact but lists no evidence_ids. Cite evidence, or make it a reasoning, belief or background point.")
             for i in p.evidence_ids:
                 if i not in evidence:
                     raise ValueError(f"{p.id}: '{i}' is not in the evidence list. Use only ids that are shown.")
-            if p.kind in ("reasoning", "concession") and numbers_in(p.idea):
-                raise ValueError(f"{p.id}: reasoning and concession points must not contain numbers or dates.")
+            if p.kind in ("reasoning", "concession", "background") and numbers_in(p.idea):
+                raise ValueError(f"{p.id}: reasoning, concession and background points must not contain numbers or dates.")
     return check
 
 
 def text_check(evidence: dict, plan: ScriptPlan, allowed_numbers: set[str], word_budget: int):
     fact_ids = {i for p in plan.points if p.kind == "fact" for i in p.evidence_ids}
+    n_background = sum(p.kind == "background" for p in plan.points)
 
     def check(text: str):
-        shown, talk_lines = [], []
+        shown, verifies, talk_lines = [], [], []
         for line in (l.strip() for l in text.splitlines()):
             if not line:
                 continue
             m = SHOW.fullmatch(line)
+            v = VERIFY.fullmatch(line)
             if m:
                 if m.group(1) not in evidence:
                     raise ValueError(f"[SHOW {m.group(1)}] is not allowed. Use only: {', '.join(evidence) or 'none'}.")
                 shown.append(m.group(1))
+            elif v:
+                verifies.append(v.group(1))
             elif line.startswith("["):
-                raise ValueError("the only bracket lines allowed are [SHOW id] lines.")
+                raise ValueError("the only bracket lines allowed are [SHOW id] and [VERIFY note] lines.")
             else:
                 talk_lines.append(line)
         missing = fact_ids - set(shown)
         if missing:
             raise ValueError(f"add a [SHOW id] line where the script uses: {', '.join(sorted(missing))}")
+        if len(verifies) < n_background:
+            raise ValueError(f"the plan has {n_background} background point(s); put a [VERIFY what to check] line after each one.")
         talk = " ".join(talk_lines)
         for item in evidence.values():
             hit = shared_run(item["translation"], talk, EVIDENCE_COPY_RUN)
@@ -211,33 +227,35 @@ def text_check(evidence: dict, plan: ScriptPlan, allowed_numbers: set[str], word
                 raise ValueError(f"you wrote verse or hadith wording ('{hit}'). Remove it and use a [SHOW id] line instead.")
         extra = numbers_in(talk) - allowed_numbers
         if extra:
-            raise ValueError(f"the script contains numbers that are not in the sources: {', '.join(sorted(extra))}. Remove them.")
+            raise ValueError(f"the script contains numbers that are not in the sources: {', '.join(sorted(extra))}. Write them as words or remove them.")
         words = len(talk.split())
-        if words < max(20, int(word_budget * 0.6)):
+        if words < max(20, int(word_budget * MIN_WORD_RATIO)):
             raise ValueError(f"the script has only {words} words but should be about {word_budget}. Write more.")
         if talk_lines and talk_lines[-1][-1] not in ".!?\"'":
             raise ValueError("the script ends in the middle of a sentence. Finish it with a closing line.")
-        if words > word_budget:
-            target_words = min(TARGET_TALK_WORDS, word_budget)
-            raise ValueError(
-                f"Your previous draft has {words} spoken words. Rewrite it in {target_words} words or fewer "
-                f"(hard limit {word_budget}); cut adjectives, examples, and repeated ideas."
-            )
+        if words > word_budget * MAX_WORD_RATIO:
+            raise ValueError(f"the script has {words} words but should be about {word_budget}. Tighten it.")
 
     return check
 
 
 def build_scenes(text: str, evidence: dict) -> tuple[list[ScriptScene], list[str]]:
-    scenes, buf, warnings = [], [], []
+    scenes, buf, notes, warnings = [], [], [], []
 
     def flush():
         if buf:
             spoken = " ".join(buf)
-            scenes.append(ScriptScene(kind="talk", text=spoken, seconds=round(len(spoken.split()) / TALK_WORDS_PER_SECOND, 1)))
+            scenes.append(ScriptScene(kind="talk", text=spoken, verify=list(notes),
+                                      seconds=round(len(spoken.split()) / TALK_WORDS_PER_SECOND, 1)))
             buf.clear()
+            notes.clear()
 
     for line in (l.strip() for l in text.splitlines()):
         if not line:
+            continue
+        v = VERIFY.fullmatch(line)
+        if v:
+            notes.append(v.group(1))  # belongs to the talk lines just before it
             continue
         m = SHOW.fullmatch(line)
         if not m:
@@ -257,70 +275,79 @@ def build_scenes(text: str, evidence: dict) -> tuple[list[ScriptScene], list[str
     return scenes, warnings
 
 
+def add_cutaways(scenes: list[ScriptScene], transcript: dict, llm) -> dict:
+    """Ask which original-clip moments each talk scene answers, then check every index."""
+    segments = transcript.get("segments", [])[:MAX_CUTAWAY_SEGMENTS]
+    if not segments:
+        return {"model": llm.name, "tokens_in": 0, "tokens_out": 0, "attempts": 0, "retries": 0}
+
+    def check(result: Cutaways):
+        for item in result.items:
+            if not (0 <= item.scene < len(scenes)) or scenes[item.scene].kind != "talk":
+                raise ValueError(f"scene {item.scene} is not a talk scene. Use only the talk scene numbers shown.")
+            if len(item.segments) > 3:
+                raise ValueError("at most 3 segments per scene")
+            for s in item.segments:
+                if not 0 <= s < len(segments):
+                    raise ValueError(f"segment {s} does not exist. Use only the indexes shown.")
+
+    talk = "\n".join(f"[{i}] {s.text}" for i, s in enumerate(scenes) if s.kind == "talk")
+    clip = "\n".join(f"[{i}] ({s['start']:.1f}-{s['end']:.1f}s) {s['text']}" for i, s in enumerate(segments))
+    result, info = call_structured(llm, Cutaways, CUTAWAY_SYSTEM, f"TALK SCENES:\n{talk}\n\nORIGINAL CLIP SEGMENTS:\n{clip}", check=check)
+    for item in result.items:
+        scenes[item.scene].cutaways = [
+            Cutaway(start=segments[s]["start"], end=segments[s]["end"], text=segments[s]["text"].strip())
+            for s in sorted(set(item.segments))
+        ]
+    return info
+
+
 def run_script(analysis: Analysis, output_type: str, research: dict | None, playbooks: list,
-               playbook_warnings: list[str], llm, target_seconds: int = 75):
+               playbook_warnings: list[str], llm, target_seconds: int = 90, transcript: dict | None = None):
     llm = replace(llm, chat=llm.strict or llm.chat)  # script quality matters: never use the small fallback model
+    name = llm.script_name or llm.name
     mode = MODES.get(output_type, "verdict_first")
     evidence = collect_evidence(research)
     used_general = not playbooks
     playbooks = playbooks or [GENERAL_PLAYBOOK]
     playbook_block = "\n\n".join(playbook_text(p) for p in playbooks)
-    question = analysis.main_topic + "\n" + "\n".join(f"- {c.normalised_text}" for c in analysis.claims[:8])
+    question = debate_block(analysis)
     allowed = set()
     for e in evidence.values():
         allowed |= numbers_in(e["reference"] + " " + e["translation"])
     allowed |= numbers_in(question)
 
     # 1 PLAN
-    user = (f"QUESTION AND CLAIMS:\n{question}\n\nEVIDENCE (the only facts you may use):\n{evidence_listing(evidence)}\n\n"
+    user = (f"WHAT THE CLIP IS ABOUT:\n{question}\n\nEVIDENCE (the only sourced facts you may use):\n{evidence_listing(evidence)}\n\n"
             f"REFERENCE PLAYBOOK (structure only):\n{playbook_block}")
     plan, info_plan = call_structured(
         llm, ScriptPlan,
-        PLAN_SYSTEM.format(
-            mode_rules=MODE_RULES[mode],
-            max_evidence=MAX_SCRIPT_EVIDENCE,
-            max_facts=MAX_SCRIPT_FACTS,
-        ),
+        PLAN_SYSTEM.format(mode_rules=MODE_RULES[mode], max_evidence=MAX_SCRIPT_EVIDENCE, max_background=MAX_BACKGROUND),
         user, check=plan_check(evidence))
+    info_plan["model"] = name
 
-    word_budget = MAX_TALK_WORDS
+    # how many words are left for talking once the verses are read aloud
+    verse_seconds = sum(
+        len(evidence[i]["translation"].split()) / VERSE_WORDS_PER_SECOND + VERSE_PAUSE_SECONDS
+        for i in {i for p in plan.points if p.kind == "fact" for i in p.evidence_ids})
+    word_budget = max(60, int((target_seconds - verse_seconds) * TALK_WORDS_PER_SECOND))
 
     # 2 WRITE
     writer = llm.writer or llm.raw
     check = text_check(evidence, plan, allowed, word_budget)
-    required_show_ids = list(dict.fromkeys(
-        i for p in plan.points if p.kind == "fact" for i in p.evidence_ids
-    ))
-    required_show_lines = "\n".join(f"[SHOW {i}]" for i in required_show_ids) or "None"
     write_user = (f"PLAN:\n{plan.model_dump_json(indent=1)}\n\n"
-                  f"EVIDENCE (for context only, the video shows the text, you must not repeat it):\n{evidence_listing(evidence)}"
-                  f"\n\nMANDATORY [SHOW] LINES (copy each exact line once, on its own line, after the relevant fact):\n"
-                  f"{required_show_lines}")
-
-    def trim_if_over_budget(text: str) -> str:
-        talk = " ".join(line for line in text.splitlines() if not SHOW.fullmatch(line.strip()))
-        if len(talk.split()) <= word_budget:
-            return text
-        return truncate_to_complete_sentences(text, word_budget)
-
+                  f"EVIDENCE (for context only, the video shows the text, you must not repeat it):\n{evidence_listing(evidence)}")
     draft, info_write = call_text(
-        writer, llm.name, WRITE_SYSTEM.format(persona=PERSONA, target_words=TARGET_TALK_WORDS,
-                                              max_words=word_budget,
-                                              mode_rules=MODE_RULES[mode],
-                                              samples=SAMPLES, playbook=playbook_block),
-        write_user, check=check,
-        fallback=trim_if_over_budget)
+        writer, name, WRITE_SYSTEM.format(persona=PERSONA, words=word_budget, mode_rules=MODE_RULES[mode],
+                                          samples=SAMPLES, playbook=playbook_block),
+        write_user, check=check)
 
     # 3 POLISH (if it fails we keep the draft and say so, the draft is already valid)
     warnings = list(playbook_warnings)
-    if info_write.get("fallback_used"):
-        warnings.append("The writer exceeded the word limit after retries; the draft was trimmed at a sentence boundary. Review its flow.")
     infos = [info_plan, info_write]
     try:
         final, info_polish = call_text(
-            writer, llm.name, POLISH_SYSTEM.format(
-                target_words=TARGET_TALK_WORDS, max_words=word_budget),
-            f"DRAFT:\n{draft}", check=check)
+            writer, name, POLISH_SYSTEM.format(words=word_budget), f"DRAFT:\n{draft}", check=check)
         infos.append(info_polish)
     except Exception as e:
         final = draft
@@ -329,7 +356,7 @@ def run_script(analysis: Analysis, output_type: str, research: dict | None, play
     # 4 AUDIT (a failed audit is a warning, never a crash)
     needs_review = []
     try:
-        talk_only = "\n".join(l for l in final.splitlines() if not SHOW.fullmatch(l.strip()))
+        talk_only = "\n".join(l for l in final.splitlines() if not SHOW.fullmatch(l.strip()) and not VERIFY.fullmatch(l.strip()))
         script_norm = norm(talk_only)
 
         def audit_check(a: Audit):
@@ -347,9 +374,19 @@ def run_script(analysis: Analysis, output_type: str, research: dict | None, play
 
     scenes, scene_warnings = build_scenes(final, evidence)
     warnings += scene_warnings
+
+    # 5 CUTAWAYS (optional: needs the transcript; a failure is a warning)
+    if transcript:
+        try:
+            infos.append(add_cutaways(scenes, transcript, llm))
+        except Exception as e:
+            warnings.append(f"Could not pick original-clip cutaways: {e}")
+
     total = round(sum(s.seconds for s in scenes), 1)
-    if total > target_seconds * 1.3 or total > 180:
-        warnings.append(f"Estimated length is {total}s but the target is {target_seconds}s (Shorts max is 180s).")
+    if total > SHORTS_LIMIT_SECONDS:
+        warnings.append(f"Estimated length is {total}s, over the {SHORTS_LIMIT_SECONDS}s Shorts limit. Shorten it or split it into two videos.")
+    elif total > target_seconds * MAX_WORD_RATIO:
+        warnings.append(f"Estimated length is {total}s but the target is {target_seconds}s.")
     if used_general and not playbook_warnings:
         warnings.append("No matching playbook was found, so the general structure was used.")
     if not evidence:
@@ -366,13 +403,19 @@ def run_script(analysis: Analysis, output_type: str, research: dict | None, play
 def format_script(script: Script) -> str:
     """Plain text version for reviewing and editing by hand."""
     lines, t = [f"VERDICT: {script.verdict}", f"({script.total_seconds}s estimated, target {script.target_seconds}s)", ""], 0.0
+    verify = []
     for s in script.scenes:
         stamp = f"[{int(t // 60):02d}:{int(t % 60):02d}]"
         if s.kind == "verse":
             lines.append(f"{stamp} VERSE  {s.reference}  (credit: {s.credit})\n        {s.text}")
         else:
             lines.append(f"{stamp} TALK   {s.text}")
+            for c in s.cutaways:
+                lines.append(f"        SHOW ORIGINAL {c.start:.1f}-{c.end:.1f}s: \"{c.text}\"")
+            verify += s.verify
         t += s.seconds
+    if verify:
+        lines += ["", "VERIFY BEFORE PUBLISHING (not from our sources, a human must check):"] + [f"  - {v}" for v in verify]
     if script.needs_review:
         lines += ["", "CHECK THESE SENTENCES (the audit could not support them):"] + [f"  - {n}" for n in script.needs_review]
     if script.warnings:

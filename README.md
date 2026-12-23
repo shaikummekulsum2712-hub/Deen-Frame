@@ -159,6 +159,21 @@ python -m engine.run clip.mp4 --llm openrouter --resume --output-type myth_vs_fa
 python -m engine.run clip.mp4 --llm openrouter --rewrite --output-type myth_vs_fact
 ```
 
+What the script step also does now:
+- **Understands the debate first.** The analysis infers who argues what (the transcript has no
+  speaker labels), the main claim, the weakest point of the argument and the terms that get mixed
+  up. The script is built around that.
+- **Background points are allowed but flagged.** A historical or scholarly point that is not in
+  our Quran/hadith data may be said, but it gets a `[VERIFY ...]` line and shows up under
+  "VERIFY BEFORE PUBLISHING" in `script.txt`. You check those by hand.
+- **Cutaways.** Each talk scene lists moments of the original clip to show (indexes are checked
+  against the real transcript).
+- **Length is a target, not a cap.** Default 90 s (`--seconds`). Only above 180 s (the Shorts
+  limit) does it warn.
+- **A stronger model for the script only:** set `OPENROUTER_SCRIPT_MODEL` in `.env` (pin a named
+  model, the `openrouter/free` router can change models between runs). Analysis and research
+  keep using `OPENROUTER_MODEL`.
+
 Results: `script.json` (scenes with estimated seconds) and `script.txt` (to read and edit).
 
 ## Run the tests
