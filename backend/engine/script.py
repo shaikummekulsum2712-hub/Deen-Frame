@@ -32,7 +32,7 @@ from engine.llm import call_structured, call_text, merge_info
 from engine.playbooks import GENERAL_PLAYBOOK, playbook_text
 from engine.schemas import Analysis, Audit, Cutaway, Cutaways, Script, ScriptPlan, ScriptScene
 from engine.style import PERSONA, SAMPLES
-from engine.textcheck import norm, numbers_in, shared_run
+from engine.textcheck import exact_excerpt, norm, numbers_in, shared_run
 
 TALK_WORDS_PER_SECOND = 2.5
 VERSE_WORDS_PER_SECOND = 2.3
@@ -45,7 +45,9 @@ MIN_WORD_RATIO = 0.6  # the script may be a bit shorter than the target
 MAX_WORD_RATIO = 1.6  # and much longer: longer is fine
 SHORTS_LIMIT_SECONDS = 180
 MAX_CUTAWAY_SEGMENTS = 120  # transcript segments shown to the cutaway step
-SHOW = re.compile(r"\[SHOW ((?:quran|hadith):[^\]\s]+)\]")
+SHOW = re.compile(r"\[SHOW ((?:quran|hadith):[^\]\s|]+)(?: \| ([^\]]+))?\]")
+MAX_SCENE_WORDS = 35  # long talk is split into scenes of about this size, one beat each
+SPOKEN_EXCERPT_WORDS = 25  # planning estimate for a verse read aloud when it is excerpted
 VERIFY = re.compile(r"\[VERIFY ([^\]]+)\]")
 
 MODES = {
@@ -93,6 +95,10 @@ Rules:
 - Facts: state only what the plan's fact points say. To show a verse or hadith, put a line
   [SHOW quran:2:256] on its own line where it should appear. The video displays and reads it.
   NEVER write verse or hadith wording yourself, in quotes or as a close paraphrase.
+- A long verse should not be read whole. Show the full text on screen but read only the part that makes
+  your point: [SHOW quran:7:157 | the exact words copied from the evidence text]. Copy those words exactly.
+- If you say what a verse or hadith states, it needs its own [SHOW] line. Do not state sourced content without one.
+- End with the plan's punchline, in your own words: one memorable closing line.
 - Reasoning points: write freely in your own words, but add no numbers, dates, names or statistics.
 - Belief points: word them as what Muslims believe.
 - Background points: say them plainly and carefully, then put a line [VERIFY what to check] directly after.
@@ -208,6 +214,8 @@ def text_check(evidence: dict, plan: ScriptPlan, allowed_numbers: set[str], word
             if m:
                 if m.group(1) not in evidence:
                     raise ValueError(f"[SHOW {m.group(1)}] is not allowed. Use only: {', '.join(evidence) or 'none'}.")
+                if m.group(2) and not exact_excerpt(evidence[m.group(1)]["translation"], m.group(2)):
+                    raise ValueError(f"the words after | in [SHOW {m.group(1)} | ...] are not copied exactly from the evidence text. Copy a stretch of it word for word, or drop the excerpt.")
                 shown.append(m.group(1))
             elif v:
                 verifies.append(v.group(1))
@@ -239,14 +247,32 @@ def text_check(evidence: dict, plan: ScriptPlan, allowed_numbers: set[str], word
     return check
 
 
+def split_into_beats(text: str, max_words: int = MAX_SCENE_WORDS) -> list[str]:
+    """Cut a block of speech into short scenes at sentence ends, so each beat can get its own visuals."""
+    sentences = re.findall(r"[^.!?]+[.!?]+[\"']*|[^.!?]+$", text)
+    beats, current = [], ""
+    for sentence in (s.strip() for s in sentences):
+        if not sentence:
+            continue
+        if current and len((current + " " + sentence).split()) > max_words:
+            beats.append(current)
+            current = sentence
+        else:
+            current = f"{current} {sentence}".strip()
+    if current:
+        beats.append(current)
+    return beats
+
+
 def build_scenes(text: str, evidence: dict) -> tuple[list[ScriptScene], list[str]]:
     scenes, buf, notes, warnings = [], [], [], []
 
     def flush():
         if buf:
-            spoken = " ".join(buf)
-            scenes.append(ScriptScene(kind="talk", text=spoken, verify=list(notes),
-                                      seconds=round(len(spoken.split()) / TALK_WORDS_PER_SECOND, 1)))
+            beats = split_into_beats(" ".join(buf))
+            for n, beat in enumerate(beats):
+                scenes.append(ScriptScene(kind="talk", text=beat, verify=list(notes) if n == len(beats) - 1 else [],
+                                          seconds=round(len(beat.split()) / TALK_WORDS_PER_SECOND, 1)))
             buf.clear()
             notes.clear()
 
@@ -263,12 +289,15 @@ def build_scenes(text: str, evidence: dict) -> tuple[list[ScriptScene], list[str
             continue
         flush()
         e = evidence[m.group(1)]
-        words = len(e["translation"].split())
+        spoken = exact_excerpt(e["translation"], m.group(2)) if m.group(2) else None
+        spoken = spoken or e["translation"]
+        words = len(spoken.split())
         if words > LONG_EVIDENCE_WORDS:
-            warnings.append(f"{e['reference']} is long ({words} words) when read aloud. Consider trimming the scene by hand.")
+            warnings.append(f"{e['reference']} is long ({words} words) when read aloud. Consider showing only an excerpt.")
         scenes.append(ScriptScene(
-            kind="verse", text=e["translation"], evidence_id=e["id"], reference=e["reference"],
+            kind="verse", text=spoken, evidence_id=e["id"], reference=e["reference"],
             arabic=e["arabic"], credit=e["credit"],
+            full_text=e["translation"] if spoken != e["translation"] else None,
             seconds=round(words / VERSE_WORDS_PER_SECOND + VERSE_PAUSE_SECONDS, 1),
         ))
     flush()
@@ -328,7 +357,7 @@ def run_script(analysis: Analysis, output_type: str, research: dict | None, play
 
     # how many words are left for talking once the verses are read aloud
     verse_seconds = sum(
-        len(evidence[i]["translation"].split()) / VERSE_WORDS_PER_SECOND + VERSE_PAUSE_SECONDS
+        min(len(evidence[i]["translation"].split()), SPOKEN_EXCERPT_WORDS) / VERSE_WORDS_PER_SECOND + VERSE_PAUSE_SECONDS
         for i in {i for p in plan.points if p.kind == "fact" for i in p.evidence_ids})
     word_budget = max(60, int((target_seconds - verse_seconds) * TALK_WORDS_PER_SECOND))
 
@@ -408,6 +437,8 @@ def format_script(script: Script) -> str:
         stamp = f"[{int(t // 60):02d}:{int(t % 60):02d}]"
         if s.kind == "verse":
             lines.append(f"{stamp} VERSE  {s.reference}  (credit: {s.credit})\n        {s.text}")
+            if s.full_text:
+                lines.append(f"        (full verse on screen: {s.full_text})")
         else:
             lines.append(f"{stamp} TALK   {s.text}")
             for c in s.cutaways:

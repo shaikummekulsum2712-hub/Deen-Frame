@@ -28,5 +28,23 @@ def shared_run(a: str, b: str, n: int) -> str | None:
     return None
 
 
+def exact_excerpt(source: str, excerpt: str) -> str | None:
+    """If the excerpt's words appear in order inside source, return that stretch of the source with its
+    original wording and punctuation, else None. This is how a long verse is shortened without ever
+    letting the model change a word of it."""
+    spans = [(m.start(), m.end(), norm(m.group())) for m in re.finditer(r"\S+", source)]
+    spans = [s for s in spans if s[2]]
+    want = norm(excerpt).split()
+    if not want:
+        return None
+    flat = [w for _, _, n in spans for w in n.split()]
+    owner = [i for i, (_, _, n) in enumerate(spans) for _ in n.split()]
+    for k in range(len(flat) - len(want) + 1):
+        if flat[k:k + len(want)] == want:
+            first, last = spans[owner[k]], spans[owner[k + len(want) - 1]]
+            return source[first[0]:last[1]].strip(" ,;:-")
+    return None
+
+
 def numbers_in(text: str) -> set[str]:
     return set(re.findall(r"\d+", text))

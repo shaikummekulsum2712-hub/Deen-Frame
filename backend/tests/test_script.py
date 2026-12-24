@@ -236,7 +236,9 @@ def test_build_scenes_uses_database_text_for_verses():
 
 def test_run_script_with_mock():
     script, info = run_script(ANALYSIS, "myth_vs_fact", RESEARCH, [], [], get_llm("mock"))
-    assert [s.kind for s in script.scenes] == ["talk", "verse", "talk"]
+    kinds = [s.kind for s in script.scenes]
+    assert kinds[0] == "talk" and kinds.count("verse") == 1 and kinds[-1] == "talk"
+    assert all(len(s.text.split()) <= 40 for s in script.scenes if s.kind == "talk")  # split into beats
     assert script.used_general_playbook and info["attempts"] == 4  # plan, write, polish, audit
     assert any("general structure" in w for w in script.warnings)
     assert script.status == "needs_review" and script.needs_review == []
@@ -488,3 +490,37 @@ def test_old_analysis_files_without_debate_fields_still_load():
     assert "Topic:" in block and "Weakest point" not in block
     rich = Analysis(**{**ANALYSIS.model_dump(), "weakest_point": "mixes up Torah and Bible", "speakers": [{"label": "Speaker A", "position": "x"}]})
     assert "Weakest point of the argument: mixes up Torah and Bible" in debate_block(rich)
+
+
+# ---- excerpts and beats -------------------------------------------------------------------
+
+from engine.script import split_into_beats  # noqa: E402
+from engine.textcheck import exact_excerpt  # noqa: E402
+
+LONG_VERSE = "Those who follow the Messenger, the unlettered prophet, whom they find written in what they have of the Torah and the Gospel, who enjoins upon them what is right."
+
+
+def test_exact_excerpt_returns_the_original_wording_or_nothing():
+    assert exact_excerpt(LONG_VERSE, "the unlettered prophet whom they find written") == "the unlettered prophet, whom they find written"
+    assert exact_excerpt(LONG_VERSE, "the unlettered prophet who they find written") is None  # one word changed
+    assert exact_excerpt(LONG_VERSE, "") is None
+
+
+def test_show_with_excerpt_speaks_only_the_excerpt_but_keeps_the_full_verse():
+    evidence = {"quran:7:157": {**EVIDENCE["quran:2:256"], "id": "quran:7:157", "reference": "Quran 7:157", "translation": LONG_VERSE}}
+    scenes, _ = build_scenes("A line before it.\n[SHOW quran:7:157 | the unlettered prophet whom they find written]\nA line after it.", evidence)
+    verse = scenes[1]
+    assert verse.text == "the unlettered prophet, whom they find written" and verse.full_text == LONG_VERSE
+    plan_ = plan([pt("p1", "reasoning"), pt("p2", "fact", ["quran:7:157"]), pt("p3", "belief"), pt("p4", "concession")])
+    check = text_check(evidence, plan_, allowed_numbers={"7", "157"}, word_budget=40)
+    ok = f"{TALK}\n[SHOW quran:7:157 | the unlettered prophet whom they find written]\nThat is the point."
+    check(ok)
+    with pytest.raises(ValueError, match="copied exactly"):
+        check(ok.replace("whom they find written", "whom they discover written"))
+
+
+def test_long_talk_is_split_into_beats_at_sentence_ends():
+    text = " ".join(f"This is sentence number {n} of the long answer here." for n in range(10))
+    beats = split_into_beats(text, max_words=25)
+    assert len(beats) > 3 and all(len(b.split()) <= 25 for b in beats)
+    assert " ".join(beats).split() == text.split()  # nothing lost or reordered

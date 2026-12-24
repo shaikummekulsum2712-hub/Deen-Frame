@@ -175,6 +175,7 @@ class ScriptScene(BaseModel):
     reference: str | None = None  # shown on screen, e.g. "Quran 2:256"
     arabic: str | None = None  # shown on screen
     credit: str | None = None  # shown on screen / in the description
+    full_text: str | None = None  # whole translation shown on screen when only an excerpt is spoken
     verify: list[str] = []  # things a human must check before publishing (talk scenes)
     cutaways: list[Cutaway] = []  # moments of the original clip to show during this scene
 
