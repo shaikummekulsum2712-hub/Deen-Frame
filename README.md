@@ -192,6 +192,27 @@ python -m engine.run clip.mp4 --llm openrouter --rewrite --output-type education
 # if it finds problems it writes chatgpt_fix.txt: paste that to ChatGPT, save the new reply, run again
 ```
 
+## Voice and video (script.json -> video.mp4)
+
+Once you are happy with `script.json` (edit it by hand if you like), one command makes the voice
+and the finished 1080x1920 video:
+
+```powershell
+pip install -r requirements-engine.txt          # adds edge-tts, pillow, arabic-reshaper, python-bidi
+python -m engine.run "clip.mp4" --video --tts edge
+# no internet, or just testing?  --tts mock   (silent voice, same video)
+# no captions?                   --no-captions
+```
+
+- `--tts edge` uses Microsoft's free online voices (needs internet while it runs; change the voice with `TTS_VOICE`).
+  The audio is saved in `voice/` and reused, so running again only re-voices scenes whose text changed.
+- Every scene lasts as long as its real audio. Verse scenes show the Arabic with the English below and the
+  narrator reads only the English. Talk scenes with cutaways show those moments of your original clip on top.
+- Art: the first run draws simple placeholder art in `storage/assets/`. Put your own `background.png`
+  (1080x1920) and `character.png` (transparent PNG) in that folder to replace them.
+- Output in `storage/runs/<clip>/`: `video.mp4`, `description.txt` (credits and the VERIFY list), `script.txt` (real timings).
+- The Arabic font comes from Arial / Segoe UI / DejaVu. If you see boxes instead of letters, set `FONT_PATH` in `.env`.
+
 ## Run the tests
 
 ```powershell

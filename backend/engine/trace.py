@@ -59,6 +59,8 @@ def format_trace(trace: list[dict]) -> str:
             args = ", ".join(f"{k}={v!r}" for k, v in c["args"].items())
             result = f"{c['results']} results" if c["ok"] else "REFUSED"
             lines.append(f"{'':<12}tool {c['tool']}({args[:60]}) -> {result}, {c['seconds']:.2f}s")
+        if t.get("note"):
+            lines.append(f"{'':<12}{t['note']}")
         if t["error"]:
             lines.append(f"{'':<12}error: {t['error']}")
     total_s = sum(t["seconds"] for t in trace)

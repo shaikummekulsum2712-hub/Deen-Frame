@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     # cheaper one above). Empty = use openrouter_model for everything. Pin a named model: the
     # "openrouter/free" router can switch models between runs.
     openrouter_script_model: str = ""
+    # voice (edge-tts is free and online) and the font used for captions and verse cards
+    tts_voice: str = "en-US-AndrewNeural"
+    tts_rate: str = "+0%"
+    font_path: str = ""  # empty = look for Arial / Segoe UI / DejaVu; set it if the video shows boxes instead of letters
     # safety: only free OpenRouter models (":free") are allowed unless this is true
     allow_paid_models: bool = False
     # Groq remains available with --llm groq.

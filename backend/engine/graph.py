@@ -20,7 +20,9 @@
 #          jumps to the playbooks step, if it only holds an analysis (resume) to the routing
 #          step, so earlier work is never repeated. Rewrites are common (drafts get
 #          rejected), so redoing only the script must be cheap.
-#       6. After research (or its skip) come playbooks (find how good videos answer this
+#       6. --video starts at the voice step with the saved script: voice (TTS, real audio lengths)
+#          then render (FFmpeg). Nothing before it is repeated.
+#       7. After research (or its skip) come playbooks (find how good videos answer this
 #          type of question, no LLM) and script (plan, write, polish, audit). The run ends
 #          there: the script is a draft for the human to review and edit.
 #       Big data (the transcript) is stored as plain dicts in state and as files in the
@@ -39,8 +41,10 @@ from engine.llm import get_llm
 from engine.media import extract_audio, probe
 from engine.playbooks import find_playbooks
 from engine.research import research_decision, run_research
-from engine.schemas import Analysis, Playbook, ResearchResult, Transcript
+from engine.schemas import Analysis, Playbook, ResearchResult, Script, Transcript
 from engine.manual_script import build_manual_script, build_packet, check_reply, fix_message, parse_reply, word_budget
+from engine.render import run_render
+from engine.tts import run_voice
 from engine.script import MAX_SCRIPT_EVIDENCE, collect_evidence, format_script, run_script
 from engine.trace import traced
 from engine.transcribe import transcribe
@@ -60,6 +64,8 @@ class State(TypedDict, total=False):
     script: dict
     target_seconds: int
     script_mode: str  # "auto" (the LLM writes it) or "manual" (you paste it to ChatGPT and back)
+    make_video: bool  # set by --video: voice + render the saved script
+    video: str
     waiting: str  # set when the run stopped to wait for you (manual mode)
     error: str
     trace: Annotated[list, operator.add]
@@ -78,8 +84,9 @@ def route_after_analysis(state: State, domain: str = "islamic"):
     return "research" if needed else "skip_research"
 
 
-def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "islamic"):
-    llm = get_llm(llm_provider)  # fails early with a clear message if the key is missing
+def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "islamic", tts: str = "mock",
+                captions: bool = True, assets_dir: Path = Path("../storage/assets"), video: bool = False):
+    llm = get_llm("mock" if video else llm_provider)  # voice + render need no LLM  # fails early with a clear message if the key is missing
 
     @traced("ingest")
     def ingest_step(state: State):
@@ -174,6 +181,20 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
         (run_dir / "script.txt").write_text(format_script(script), encoding="utf-8")
         return {"script": script.model_dump(mode="json"), "_info": info}
 
+    @traced("voice")
+    def voice_step(state: State):
+        run_dir = Path(state["run_dir"])
+        script, info = run_voice(Script(**state["script"]), run_dir / "voice", tts)
+        (run_dir / "script.json").write_text(script.model_dump_json(indent=2), encoding="utf-8")
+        (run_dir / "script.txt").write_text(format_script(script), encoding="utf-8")  # now with real timings
+        return {"script": script.model_dump(mode="json"), "_info": info}
+
+    @traced("render")
+    def render_step(state: State):
+        path, info = run_render(Script(**state["script"]), Path(state["clip"]), Path(state["run_dir"]),
+                                Path(assets_dir), captions)
+        return {"video": str(path), "_info": info}
+
     def route(state: State):
         return route_after_analysis(state, domain)
 
@@ -185,15 +206,19 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
     graph.add_node("skip_research", skip_research_step)
     graph.add_node("playbooks", playbooks_step)
     graph.add_node("script", script_step)
+    graph.add_node("voice", voice_step)
+    graph.add_node("render", render_step)
 
     paths = ["research", "skip_research", END]
     # resume: if an analysis is already in the state, skip straight to the routing step
     def start_at(s):
+        if s.get("make_video"):  # the script is saved and approved: only voice and render are left
+            return "voice"
         if s.get("research"):  # rewrite: research is already saved, redo only the script
             return "playbooks"
         return route(s) if s.get("analysis") else "ingest"
 
-    graph.add_conditional_edges(START, start_at, ["ingest", "playbooks", *paths])
+    graph.add_conditional_edges(START, start_at, ["ingest", "playbooks", "voice", *paths])
     graph.add_conditional_edges("ingest", go_on_or_end("transcribe"), ["transcribe", END])
     graph.add_conditional_edges("transcribe", go_on_or_end("analyse"), ["analyse", END])
     graph.add_conditional_edges("analyse", route, paths)
@@ -201,4 +226,6 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
     graph.add_conditional_edges("skip_research", go_on_or_end("playbooks"), ["playbooks", END])
     graph.add_conditional_edges("playbooks", go_on_or_end("script"), ["script", END])
     graph.add_edge("script", END)  # human script review: the run stops here
+    graph.add_conditional_edges("voice", go_on_or_end("render"), ["render", END])
+    graph.add_edge("render", END)
     return graph.compile()

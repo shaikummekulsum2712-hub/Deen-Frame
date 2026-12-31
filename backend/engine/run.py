@@ -11,6 +11,7 @@
 #         redo : python -m engine.run clip.mp4 --rewrite --output-type myth_vs_fact
 #                  -> reuses the saved research and only writes the script again.
 # HOW:  --asr mock|faster-whisper   --llm mock|openrouter|groq   --domain islamic
+#       video: python -m engine.run clip.mp4 --video --tts edge   (voice + FFmpeg render of the saved script.json)
 #       --script-mode manual: the script step writes chatgpt_prompt.txt and stops; paste it into
 #       ChatGPT, save the JSON reply as chatgpt_reply.txt, run again (a bad reply writes chatgpt_fix.txt).
 #       Output goes to storage/runs/<clip name>/ : info.json, audio.wav, transcript.json,
@@ -28,7 +29,8 @@ from engine.trace import format_trace
 
 def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock",
                  domain: str = "islamic", output_type: str | None = None, resume: bool = False,
-                 rewrite: bool = False, target_seconds: int = 90, script_mode: str = "auto") -> dict:
+                 rewrite: bool = False, target_seconds: int = 90, script_mode: str = "auto",
+                 video: bool = False, tts: str = "mock", captions: bool = True, assets_dir: Path = Path("../storage/assets")) -> dict:
     valid_types = [t.value for t in OutputType]
     if output_type and output_type not in valid_types:
         raise EngineError(f"Unknown output type '{output_type}'. Choose one of: {', '.join(valid_types)}")
@@ -36,6 +38,13 @@ def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock
     run_dir = (Path(out_root) / clip.stem).resolve()
     state = {"clip": str(clip), "run_dir": str(run_dir)}
     old_trace = []
+    if video:  # voice + render the saved script (review and edit script.json first if you like)
+        resume = True
+        script_path = run_dir / "script.json"
+        if not script_path.exists():
+            raise EngineError(f"No script to turn into a video: {script_path} is missing. Make the script first.")
+        state["script"] = json.loads(script_path.read_text(encoding="utf-8"))
+        state["make_video"] = True
     if rewrite:  # redo only the script: reuse everything saved before it
         resume = True
         if not output_type:
@@ -43,7 +52,7 @@ def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock
     state["target_seconds"] = target_seconds
     state["script_mode"] = script_mode
     if resume:
-        for key in ("transcript", "analysis"):
+        for key in (() if video else ("transcript", "analysis")):
             path = run_dir / f"{key}.json"
             if not path.exists():
                 raise EngineError(f"Nothing to resume: {path} is missing. Run the clip once without --resume first.")
@@ -58,7 +67,8 @@ def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock
     if output_type:
         state["output_type"] = output_type
 
-    graph = build_graph(asr=asr, llm_provider=llm, domain=domain)
+    graph = build_graph(asr=asr, llm_provider=llm, domain=domain, tts=tts, captions=captions,
+                        assets_dir=assets_dir, video=video)
     final = graph.invoke(state)
     # a step that ran again replaces its old row (e.g. an earlier "research skipped")
     new_steps = {t["step"] for t in final.get("trace", [])}
@@ -100,18 +110,26 @@ def main():
     parser.add_argument("--seconds", type=int, default=90, help="target video length in seconds")
     parser.add_argument("--script-mode", default="auto", choices=["auto", "manual"],
                         help="auto: the LLM writes the script. manual: you paste a prompt into ChatGPT and save its reply")
+    parser.add_argument("--video", action="store_true", help="turn the saved script.json into the voice and the finished video")
+    parser.add_argument("--tts", default="mock", help="mock (silent, for testing) or edge (free online voice)")
+    parser.add_argument("--no-captions", action="store_true", help="leave the captions out of the video")
+    parser.add_argument("--assets", type=Path, default=Path("../storage/assets"), help="folder for background.png and character.png")
     parser.add_argument("--out", type=Path, default=Path("../storage/runs"))
     args = parser.parse_args()
     try:
         final = run_pipeline(args.clip, args.out, args.asr, args.llm, args.domain, args.output_type, args.resume,
-                             args.rewrite, args.seconds, args.script_mode)
+                             args.rewrite, args.seconds, args.script_mode,
+                             args.video, args.tts, not args.no_captions, args.assets)
     except EngineError as e:
         print(f"Error: {e}")
         raise SystemExit(1)
     print(format_trace(final["trace"]))
     if final.get("error"):
         raise SystemExit(1)
-    if final.get("waiting"):
+    if final.get("video"):
+        print_script(final["script"])
+        print(f"\nVIDEO: {final['video']}\nCredits and things to verify: {final['run_dir']}/description.txt")
+    elif final.get("waiting"):
         print_research(final["research"])
         print(f"\nWAITING FOR YOU: {final['waiting']}")
     elif final.get("script"):

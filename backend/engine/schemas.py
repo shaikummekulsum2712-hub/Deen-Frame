@@ -178,6 +178,7 @@ class ScriptScene(BaseModel):
     full_text: str | None = None  # whole translation shown on screen when only an excerpt is spoken
     verify: list[str] = []  # things a human must check before publishing (talk scenes)
     cutaways: list[Cutaway] = []  # moments of the original clip to show during this scene
+    audio: str | None = None  # path of this scene's narration (set by the voice step)
 
 
 class Script(BaseModel):
