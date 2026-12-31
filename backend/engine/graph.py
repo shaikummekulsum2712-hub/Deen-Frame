@@ -148,7 +148,7 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
         segments = state.get("transcript", {}).get("segments", [])
         try:
             reply = parse_reply(reply_path.read_text(encoding="utf-8"))
-            problems = check_reply(reply, evidence, len(segments), word_budget(evidence, target))
+            problems = check_reply(reply, evidence, len(segments), word_budget(evidence, target), target)
         except ValueError as e:
             reply, problems = None, [str(e)]
         if problems:

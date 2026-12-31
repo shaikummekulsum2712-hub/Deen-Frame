@@ -111,3 +111,31 @@ def test_402_message():
         status_code = 402
 
     assert "out of credits" in _friendly_api_error(E("insufficient"))
+
+
+LONG = {**EVIDENCE["quran:2:256"], "id": "quran:7:157", "reference": "Quran 7:157",
+        "translation": " ".join(f"word{i}" for i in range(92))}
+
+
+def test_stricter_rules_catch_the_first_real_script_mistakes():
+    ev = {**EVIDENCE, "quran:7:157": LONG}
+    bad = {"verdict": "v", "scenes": [
+        {"kind": "talk", "text": "And that is the distinction. " * 5, "cutaways": [0]},
+        {"kind": "verse", "evidence_id": "quran:7:157"},  # long verse read in full
+        {"kind": "talk", "text": "Second point here. " * 5, "cutaways": [0]},  # segment reused
+        {"kind": "verse", "evidence_id": "quran:2:256"},  # ends on a verse
+    ]}
+    problems = " | ".join(check_reply(reply_of(bad), ev, 1, 20, target_seconds=30))
+    for expected in ("read aloud in full", "already used", "starts with a connecting word", "last scene must be a talk", "add up to about"):
+        assert expected in problems
+    ok = {"verdict": "v", "scenes": [
+        {"kind": "talk", "text": "Short answer first. " * 6},
+        {"kind": "verse", "evidence_id": "quran:7:157", "excerpt": " ".join(f"word{i}" for i in range(10, 20))},
+        {"kind": "talk", "text": "That is the whole point."}]}
+    assert check_reply(reply_of(ok), ev, 1, 20, target_seconds=90) == []
+
+
+def test_packet_ends_with_rules_and_checklist():
+    packet = build_packet(ANALYSIS, "myth_vs_fact", RESEARCH, [], {"segments": SEGMENTS}, 90)
+    assert packet.index("ORIGINAL CLIP SEGMENTS") < packet.index("RULES") < packet.index("CHECKLIST")
+    assert "excerpt" in packet and "mishears numbers" in packet

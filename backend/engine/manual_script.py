@@ -27,34 +27,60 @@ from engine.script import (
 from engine.style import PERSONA
 from engine.textcheck import exact_excerpt, numbers_in, shared_run
 
-PACKET_RULES = """You are the scriptwriter for a short vertical video on a Muslim educational channel that answers a clip.
+PACKET_HEAD = """You are the scriptwriter for a short vertical video on a Muslim educational channel that answers a clip.
 {persona}
+Mode: {mode_rules}
+Everything you need is below: first the material (what the clip is about, the only sourced evidence you may use, a structure
+reference, the clip's segments), then my RULES, then the reply FORMAT. My program checks every rule and rejects the whole
+script on any break, so read the RULES and the CHECKLIST before you answer."""
 
-RULES (my program checks every one of them and will send the mistakes back to you):
-1. Mode: {mode_rules}
-2. Use 4 to 8 ideas. Include exactly one honest concession to the other side and at least one common-sense/analogy idea.
-3. Sourced facts: ONLY from the EVIDENCE list below, at most {max_evidence} different ids. To show a verse or hadith, add a scene
-   {{"kind": "verse", "evidence_id": "<id from the list>"}}. My video shows the Arabic and English from my database and reads it.
-   NEVER type verse or hadith wording yourself, in quotes or as a close paraphrase, and never put verse numbers in a talk scene.
-   For a long verse add "excerpt": the exact words (copied word for word from the evidence text) that should be read aloud.
-4. Any history, scholar, or fact that is NOT in the evidence list is allowed at most {max_background} times, said carefully, and
-   the talk scene must carry "verify": ["what a human should check"]. Never invent statistics, dates, quotes or scholar names.
-5. Reasoning and analogies add no numbers, dates or names. Belief points are worded as "Muslims believe ...".
-6. Write for the ear: short sentences, direct "you", natural spoken English, the answer first, one memorable closing line.
-7. Length: about {words} words of talk in total (a little longer is fine). Each talk scene is one beat of at most {beat} words.
-8. "cutaways": for talk scenes that answer a particular moment of the ORIGINAL clip, list up to 3 segment indexes from the
-   segment list below (in the order said). Leave it empty when nothing in particular is being answered.
-9. "seconds" is your estimate for the scene; I will recompute it, so do not spend effort on it.
+PACKET_RULES = """=== RULES (a break = the script is rejected) ===
+HARD RULES
+1. VERSES: show a verse or hadith ONLY as its own scene {{"kind": "verse", "evidence_id": "<id from the EVIDENCE list>"}}, at most {max_evidence}
+   different ids. My video shows the Arabic and English from my database. NEVER type verse or hadith wording yourself (not in quotes,
+   not a close paraphrase) and never write a verse number in a talk scene.
+2. LONG VERSES: if the evidence text is longer than 40 words you MUST add "excerpt": a stretch of at most 25 words copied WORD FOR WORD
+   from the evidence text, the part that proves your point. The full verse stays on screen; only the excerpt is read aloud.
+   Reading a long verse in full makes the video far too long.
+3. LENGTH: the video should be about {target} seconds. Talk is about 2.5 words per second, a verse excerpt about 10 seconds.
+   Aim for about {words} words of talk in total across all talk scenes. If the scenes add up to over {limit} seconds I reject it.
+4. NO INVENTED FACTS: no statistics, dates, numbers, quotes or scholar names unless they are in the EVIDENCE list. History or scholarship
+   that is not in the list is allowed at most {max_background} times, said carefully, and that talk scene must carry
+   "verify": ["what a human should check"]. Analogies and reasoning contain no numbers, dates or names.
+5. TRANSCRIPT WARNING: the clip was transcribed by software that mishears numbers ("7157" or "chapter 540" are really 7:157 and 5:48).
+   Never repeat a number from the clip. Refer to a verse by what it says ("the verse about the unlettered prophet").
+6. CUTAWAYS: "cutaways" are indexes from the CLIP SEGMENTS list, up to 3 per talk scene, only moments that scene directly answers.
+   Use each segment index at most ONCE in the whole script. Leave it [] when nothing in particular is answered.
+7. Reply with ONE JSON object only. No words before or after it.
 
-REPLY WITH ONE JSON OBJECT ONLY (no explanation, no markdown), in exactly this shape:
+STRUCTURE AND STYLE
+- Scene 1 is a talk scene that states your verdict in plain words. Do not begin it with And, But, So, Because or "Ever wondered".
+  Never open as if mid-conversation.
+- Use 4 to 8 ideas. Include exactly ONE honest concession to the other side, in the middle, never as the ending, and at least one
+  common-sense argument or analogy. Do not repeat the same point in different words.
+- Stand firmly behind your verdict. Explain WHY, like a confident, warm explainer. Belief points are worded "Muslims believe ...".
+- The LAST scene is a talk scene with ONE memorable closing line (a punchline or a clear takeaway). It is not a concession.
+- Write for the ear: short sentences, direct "you", natural spoken English. Each talk scene is one beat of at most {beat} words.
+- Introduce a verse in the talk scene before it, then show it, then say in your own words why it matters. Do not read it twice.
+
+=== FORMAT ===
 {{
   "verdict": "the answer in one plain sentence",
   "scenes": [
     {{"kind": "talk", "text": "spoken words ...", "seconds": 5.0, "verify": [], "cutaways": [3, 4]}},
-    {{"kind": "verse", "evidence_id": "quran:2:256", "excerpt": null, "seconds": 8.0}},
+    {{"kind": "verse", "evidence_id": "quran:7:157", "excerpt": "exact words copied from the evidence text", "seconds": 9.0}},
     {{"kind": "talk", "text": "closing line ...", "seconds": 4.0, "verify": [], "cutaways": []}}
   ]
-}}"""
+}}
+("seconds" is only your estimate; I recompute it. For a verse scene "text" is not needed.)
+
+=== CHECKLIST: tick each one in your head before you reply ===
+[ ] Scene 1 is a talk scene that states the verdict, and does not start with And/But/So/Because.
+[ ] Every verse scene uses an id from the EVIDENCE list; every long verse has an exact "excerpt" of 25 words or fewer.
+[ ] No verse or hadith wording and no numbers typed in any talk scene. No number copied from the clip.
+[ ] Total about {target} seconds (about {words} words of talk). Exactly one concession, and it is not the ending.
+[ ] The last scene is a talk scene with one memorable closing line.
+[ ] No cutaway index is used twice. Reply is one JSON object only."""
 
 
 def word_budget(evidence: dict, target_seconds: int) -> int:
@@ -71,14 +97,15 @@ def build_packet(analysis: Analysis, output_type: str, research: dict | None, pl
     words = word_budget(evidence, target_seconds)
     segments = (transcript or {}).get("segments", [])[:MAX_CUTAWAY_SEGMENTS]
     clip = "\n".join(f"[{i}] ({s['start']:.1f}-{s['end']:.1f}s) {s['text'].strip()}" for i, s in enumerate(segments)) or "none"
-    rules = PACKET_RULES.format(persona=PERSONA, mode_rules=MODE_RULES[mode], max_evidence=MAX_SCRIPT_EVIDENCE,
-                                max_background=MAX_BACKGROUND, words=words, beat=35)
-    return (f"{rules}\n\n=== WHAT THE CLIP IS ABOUT ===\n{debate_block(analysis)}\n\n"
+    head = PACKET_HEAD.format(persona=PERSONA, mode_rules=MODE_RULES[mode])
+    rules = PACKET_RULES.format(max_evidence=MAX_SCRIPT_EVIDENCE, max_background=MAX_BACKGROUND, words=words,
+                                beat=35, target=target_seconds, limit=int(target_seconds * 1.5))
+    return (f"{head}\n\n=== WHAT THE CLIP IS ABOUT ===\n{debate_block(analysis)}\n\n"
             f"=== EVIDENCE (the only sourced facts you may use; the text is shown for your understanding, do not repeat it) ===\n"
             f"{evidence_listing(evidence)}\n\n"
             f"=== REFERENCE PLAYBOOK (structure only, never its facts) ===\n"
             f"{chr(10).join(playbook_text(p) for p in playbooks)}\n\n"
-            f"=== ORIGINAL CLIP SEGMENTS (for cutaways) ===\n{clip}\n")
+            f"=== ORIGINAL CLIP SEGMENTS (for cutaways) ===\n{clip}\n\n{rules}\n")
 
 
 def parse_reply(raw: str) -> ManualScript:
@@ -101,26 +128,37 @@ def parse_reply(raw: str) -> ManualScript:
         raise ValueError(f"The JSON has the wrong shape: {problems}")
 
 
-def check_reply(reply: ManualScript, evidence: dict, n_segments: int, word_budget: int) -> list[str]:
+def check_reply(reply: ManualScript, evidence: dict, n_segments: int, word_budget: int,
+                target_seconds: int | None = None) -> list[str]:
     """Every rule, collected into one list of plain-language problems (empty = fine)."""
     problems = []
     talk_text = " ".join(s.text for s in reply.scenes if s.kind == "talk")
     allowed = set()
     for e in evidence.values():
         allowed |= numbers_in(e["reference"] + " " + e["translation"])
-    used = []
+    used, seen_segments, seconds = [], set(), 0.0
     for n, s in enumerate(reply.scenes):
         if s.kind == "verse":
             if s.evidence_id not in evidence:
                 problems.append(f"scene {n}: evidence_id '{s.evidence_id}' is not in the evidence list. Use only: {', '.join(evidence) or 'none'}.")
                 continue
             used.append(s.evidence_id)
-            if s.excerpt and not exact_excerpt(evidence[s.evidence_id]["translation"], s.excerpt):
+            full = evidence[s.evidence_id]["translation"]
+            spoken = exact_excerpt(full, s.excerpt) if s.excerpt else None
+            if s.excerpt and not spoken:
                 problems.append(f"scene {n}: the excerpt is not copied word for word from {s.evidence_id}. Copy a stretch exactly or use null.")
+            read = spoken or full
+            if len(read.split()) > 40:
+                problems.append(f"scene {n}: {s.evidence_id} would be read aloud in full ({len(read.split())} words). Add an exact \"excerpt\" of at most 25 words.")
+            seconds += len(read.split()) / VERSE_WORDS_PER_SECOND + VERSE_PAUSE_SECONDS
         else:
             if not s.text.strip():
                 problems.append(f"scene {n}: a talk scene has no text.")
+            seconds += len(s.text.split()) / TALK_WORDS_PER_SECOND
             for i in s.cutaways:
+                if i in seen_segments:
+                    problems.append(f"scene {n}: cutaway segment {i} is already used in an earlier scene. Use each segment once.")
+                seen_segments.add(i)
                 if not 0 <= i < n_segments:
                     problems.append(f"scene {n}: cutaway segment {i} does not exist (valid 0 to {n_segments - 1}).")
             if len(s.cutaways) > 3:
@@ -134,7 +172,13 @@ def check_reply(reply: ManualScript, evidence: dict, n_segments: int, word_budge
     extra = numbers_in(talk_text) - allowed
     if extra:
         problems.append(f"numbers that are not in the sources: {', '.join(sorted(extra))}. Write them as words or remove them.")
+    if target_seconds and seconds > target_seconds * 1.5:
+        problems.append(f"the scenes add up to about {int(seconds)} seconds but the target is {target_seconds} (limit {int(target_seconds * 1.5)}). Cut talk and use short verse excerpts.")
     talk_scenes = [s for s in reply.scenes if s.kind == "talk"]
+    if reply.scenes and reply.scenes[-1].kind != "talk":
+        problems.append("the last scene must be a talk scene with a closing line, not a verse.")
+    if talk_scenes and reply.scenes[0].kind == "talk" and re.match(r"(and|but|so|because|also)\b", reply.scenes[0].text.strip().lower()):
+        problems.append("scene 1 starts with a connecting word (And/But/So/Because). Open with the verdict in plain words.")
     if not talk_scenes:
         problems.append("there are no talk scenes.")
     else:
