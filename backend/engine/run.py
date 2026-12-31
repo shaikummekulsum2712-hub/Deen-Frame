@@ -11,6 +11,8 @@
 #         redo : python -m engine.run clip.mp4 --rewrite --output-type myth_vs_fact
 #                  -> reuses the saved research and only writes the script again.
 # HOW:  --asr mock|faster-whisper   --llm mock|openrouter|groq   --domain islamic
+#       --script-mode manual: the script step writes chatgpt_prompt.txt and stops; paste it into
+#       ChatGPT, save the JSON reply as chatgpt_reply.txt, run again (a bad reply writes chatgpt_fix.txt).
 #       Output goes to storage/runs/<clip name>/ : info.json, audio.wav, transcript.json,
 #       analysis.json, research.json, script.json, script.txt, trace.json (a resumed run adds to the old trace).
 
@@ -26,7 +28,7 @@ from engine.trace import format_trace
 
 def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock",
                  domain: str = "islamic", output_type: str | None = None, resume: bool = False,
-                 rewrite: bool = False, target_seconds: int = 90) -> dict:
+                 rewrite: bool = False, target_seconds: int = 90, script_mode: str = "auto") -> dict:
     valid_types = [t.value for t in OutputType]
     if output_type and output_type not in valid_types:
         raise EngineError(f"Unknown output type '{output_type}'. Choose one of: {', '.join(valid_types)}")
@@ -39,6 +41,7 @@ def run_pipeline(clip: Path, out_root: Path, asr: str = "mock", llm: str = "mock
         if not output_type:
             raise EngineError("--rewrite needs --output-type, the same one used for the research.")
     state["target_seconds"] = target_seconds
+    state["script_mode"] = script_mode
     if resume:
         for key in ("transcript", "analysis"):
             path = run_dir / f"{key}.json"
@@ -95,18 +98,23 @@ def main():
     parser.add_argument("--resume", action="store_true", help="reuse the saved transcript and analysis")
     parser.add_argument("--rewrite", action="store_true", help="redo only the script (reuses saved research)")
     parser.add_argument("--seconds", type=int, default=90, help="target video length in seconds")
+    parser.add_argument("--script-mode", default="auto", choices=["auto", "manual"],
+                        help="auto: the LLM writes the script. manual: you paste a prompt into ChatGPT and save its reply")
     parser.add_argument("--out", type=Path, default=Path("../storage/runs"))
     args = parser.parse_args()
     try:
         final = run_pipeline(args.clip, args.out, args.asr, args.llm, args.domain, args.output_type, args.resume,
-                             args.rewrite, args.seconds)
+                             args.rewrite, args.seconds, args.script_mode)
     except EngineError as e:
         print(f"Error: {e}")
         raise SystemExit(1)
     print(format_trace(final["trace"]))
     if final.get("error"):
         raise SystemExit(1)
-    if final.get("script"):
+    if final.get("waiting"):
+        print_research(final["research"])
+        print(f"\nWAITING FOR YOU: {final['waiting']}")
+    elif final.get("script"):
         print_research(final["research"])
         print_script(final["script"])
         print(f"\nFiles are in {final['run_dir']} (edit script.txt / script.json, or re-run with --rewrite)")

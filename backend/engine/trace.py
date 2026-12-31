@@ -63,5 +63,5 @@ def format_trace(trace: list[dict]) -> str:
             lines.append(f"{'':<12}error: {t['error']}")
     total_s = sum(t["seconds"] for t in trace)
     total_tok = sum(t["tokens_in"] + t["tokens_out"] for t in trace)
-    lines.append(f"Total: {total_s:.2f}s, {total_tok} tokens, cost $0.00 (free tier)")
+    lines.append(f"Total: {total_s:.2f}s, {total_tok} tokens, money is not tracked here (only free models are allowed by default)")
     return "\n".join(lines)

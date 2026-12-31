@@ -17,11 +17,13 @@ class Settings(BaseSettings):
     # the React dev server (Vite) runs here, so the browser is allowed to call our API
     cors_origins: list[str] = ["http://localhost:5173"]
     openrouter_api_key: str = ""
-    openrouter_model: str = "openai/gpt-4o-mini"
+    openrouter_model: str = "openrouter/free"
     # a stronger model just for planning and writing the script (analysis and research stay on the
     # cheaper one above). Empty = use openrouter_model for everything. Pin a named model: the
     # "openrouter/free" router can switch models between runs.
     openrouter_script_model: str = ""
+    # safety: only free OpenRouter models (":free") are allowed unless this is true
+    allow_paid_models: bool = False
     # Groq remains available with --llm groq.
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"

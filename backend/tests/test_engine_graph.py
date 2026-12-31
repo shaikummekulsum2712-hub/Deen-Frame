@@ -50,4 +50,4 @@ def test_trace_table_is_readable(tmp_path):
     clip = make_clip(tmp_path / "sample.mp4")
     final = run_pipeline(clip, tmp_path / "runs")
     table = format_trace(final["trace"])
-    assert "ingest" in table and "analyse" in table and "cost $0.00" in table
+    assert "ingest" in table and "analyse" in table and "money is not tracked" in table

@@ -196,12 +196,12 @@ def test_openrouter_uses_configured_model_and_api_endpoint(monkeypatch):
             return self
 
     monkeypatch.setattr(settings, "openrouter_api_key", "test-key")
-    monkeypatch.setattr(settings, "openrouter_model", "provider/model")
+    monkeypatch.setattr(settings, "openrouter_model", "provider/model:free")
     monkeypatch.setitem(sys.modules, "langchain_openai", SimpleNamespace(ChatOpenAI=FakeChatOpenAI))
 
     llm = get_llm("openrouter")
 
-    assert llm.name == "openrouter:provider/model"
+    assert llm.name == "openrouter:provider/model:free"
     assert calls[0]["api_key"] == "test-key"
-    assert calls[0]["model"] == "provider/model"
+    assert calls[0]["model"] == "provider/model:free"
     assert calls[0]["base_url"] == "https://openrouter.ai/api/v1"

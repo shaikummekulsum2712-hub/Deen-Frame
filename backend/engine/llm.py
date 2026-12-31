@@ -142,6 +142,17 @@ class MockChat:
         return AIMessage(content=content, tool_calls=calls, usage_metadata=_usage(messages, content))
 
 
+def require_free_model(model: str):
+    """Stop before any call is made if the OpenRouter model is a paid one (the project must cost nothing)."""
+    if not model or settings.allow_paid_models:
+        return
+    if model.endswith(":free") or model == "openrouter/free":
+        return
+    raise EngineError(
+        f"OpenRouter model '{model}' is not a free model (free ones end in ':free'), so it would use your credits. "
+        "Pick a ':free' model in backend/.env (OPENROUTER_MODEL), or set ALLOW_PAID_MODELS=true if you really want to pay.")
+
+
 def get_llm(provider: str) -> Llm:
     if provider == "mock":
         return Llm(chat=MockChat(), name="mock", raw=MockChat(), writer=MockChat())
@@ -151,6 +162,8 @@ def get_llm(provider: str) -> Llm:
         from langchain_openai import ChatOpenAI
 
         model = settings.openrouter_model
+        require_free_model(model)
+        require_free_model(settings.openrouter_script_model)
         chat = ChatOpenAI(
             model=model, api_key=settings.openrouter_api_key,
             base_url="https://openrouter.ai/api/v1",
@@ -221,6 +234,9 @@ def _friendly_api_error(e: Exception) -> str:
         when = f" Try again in about {int(wait // 60)} min {int(wait % 60)} s." if wait else ""
         kind = "DAILY" if is_daily_limit(e) else "rate"
         return f"The LLM provider's {kind} limit was reached.{when} Provider message: {str(e)[:300]}"
+    if status == 402:
+        return ("The provider says you are out of credits (HTTP 402): this model is billed. Use a free model "
+                "(OpenRouter ids end in ':free') or the Groq free tier. " + str(e)[:200])
     if status == 400:
         return f"The API rejected the request (bad request): {str(e)[:200]}"
     return f"The LLM call failed: {type(e).__name__}: {str(e)[:200]}"

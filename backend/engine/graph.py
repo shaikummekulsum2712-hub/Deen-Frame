@@ -34,12 +34,14 @@ from langgraph.graph import END, START, StateGraph
 
 from engine.analyse import analyse
 from app.config import settings
+from engine.errors import EngineError
 from engine.llm import get_llm
 from engine.media import extract_audio, probe
 from engine.playbooks import find_playbooks
 from engine.research import research_decision, run_research
 from engine.schemas import Analysis, Playbook, ResearchResult, Transcript
-from engine.script import format_script, run_script
+from engine.manual_script import build_manual_script, build_packet, check_reply, fix_message, parse_reply, word_budget
+from engine.script import MAX_SCRIPT_EVIDENCE, collect_evidence, format_script, run_script
 from engine.trace import traced
 from engine.transcribe import transcribe
 
@@ -57,6 +59,8 @@ class State(TypedDict, total=False):
     playbook_warnings: list
     script: dict
     target_seconds: int
+    script_mode: str  # "auto" (the LLM writes it) or "manual" (you paste it to ChatGPT and back)
+    waiting: str  # set when the run stopped to wait for you (manual mode)
     error: str
     trace: Annotated[list, operator.add]
 
@@ -126,8 +130,41 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
         return {"playbooks": [p.model_dump() for p in found], "playbook_warnings": warnings,
                 "_info": {"model": settings.embed_provider}}
 
+    def manual_script_step(state: State):
+        # manual mode: write the prompt for ChatGPT, or check the reply you saved
+        run_dir = Path(state["run_dir"])
+        analysis = Analysis(**state["analysis"])
+        playbooks = [Playbook(**p) for p in state.get("playbooks", [])]
+        target = state.get("target_seconds", 90)
+        reply_path = run_dir / "chatgpt_reply.txt"
+        if not reply_path.exists():
+            packet = build_packet(analysis, state["output_type"], state.get("research"), playbooks,
+                                  state.get("transcript"), target)
+            (run_dir / "chatgpt_prompt.txt").write_text(packet, encoding="utf-8")
+            return {"waiting": f"Open {run_dir / 'chatgpt_prompt.txt'}, paste all of it into ChatGPT, save ChatGPT's reply "
+                               f"as {reply_path}, then run the same command again.",
+                    "_info": {"status": "waiting", "model": "chatgpt (manual)"}}
+        evidence = collect_evidence(state.get("research"))
+        segments = state.get("transcript", {}).get("segments", [])
+        try:
+            reply = parse_reply(reply_path.read_text(encoding="utf-8"))
+            problems = check_reply(reply, evidence, len(segments), word_budget(evidence, target))
+        except ValueError as e:
+            reply, problems = None, [str(e)]
+        if problems:
+            (run_dir / "chatgpt_fix.txt").write_text(fix_message(problems), encoding="utf-8")
+            raise EngineError("ChatGPT's reply has problems:\n  - " + "\n  - ".join(problems) +
+                              f"\nPaste {run_dir / 'chatgpt_fix.txt'} to ChatGPT, save its new reply over chatgpt_reply.txt, run again.")
+        script = build_manual_script(reply, evidence, state.get("transcript"), state["output_type"], target,
+                                     playbooks, state.get("playbook_warnings", []))
+        (run_dir / "script.json").write_text(script.model_dump_json(indent=2), encoding="utf-8")
+        (run_dir / "script.txt").write_text(format_script(script), encoding="utf-8")
+        return {"script": script.model_dump(mode="json"), "_info": {"model": "chatgpt (manual)"}}
+
     @traced("script")
     def script_step(state: State):
+        if state.get("script_mode") == "manual":
+            return manual_script_step(state)
         script, info = run_script(
             Analysis(**state["analysis"]), state["output_type"], state.get("research"),
             [Playbook(**p) for p in state.get("playbooks", [])], state.get("playbook_warnings", []),

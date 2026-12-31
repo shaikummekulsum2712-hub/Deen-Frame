@@ -191,3 +191,21 @@ class Script(BaseModel):
     needs_review: list[str] = []  # sentences the audit could not support
     warnings: list[str] = []
     status: str = "needs_review"
+
+
+# ---- step 6 (manual): the script written by ChatGPT and pasted back -----------------------
+
+
+class ManualScene(BaseModel):
+    kind: Literal["talk", "verse"]
+    text: str = ""  # talk scenes: the spoken words. Verse scenes: leave empty, the database text is used.
+    evidence_id: str | None = None  # verse scenes: copied from the evidence list
+    excerpt: str | None = None  # verse scenes: optional exact words of a long verse to read aloud
+    seconds: float | None = None  # ChatGPT's own estimate; the engine recomputes it from the words
+    verify: list[str] = []  # talk scenes: things a human must check (facts not in our sources)
+    cutaways: list[int] = []  # talk scenes: indexes of original-clip segments to show
+
+
+class ManualScript(BaseModel):
+    verdict: str
+    scenes: list[ManualScene]

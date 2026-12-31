@@ -176,6 +176,22 @@ What the script step also does now:
 
 Results: `script.json` (scenes with estimated seconds) and `script.txt` (to read and edit).
 
+## Script by ChatGPT (manual mode, costs nothing)
+
+Free API models write weak scripts, so the script step can be done by ChatGPT while everything
+before it (transcript, analysis, research, playbooks) stays on a free OpenRouter or Groq model.
+Only models ending in `:free` are accepted for OpenRouter (set `ALLOW_PAID_MODELS=true` to
+override). Verse and hadith text always comes from our database; ChatGPT only names the id.
+
+```powershell
+# 1. run as before, but ask for the manual script step. It stops and writes chatgpt_prompt.txt
+python -m engine.run clip.mp4 --llm openrouter --rewrite --output-type educational_explanation --script-mode manual
+# 2. paste ALL of storage\runs\clip\chatgpt_prompt.txt into ChatGPT.
+#    Save its JSON reply as storage\runs\clip\chatgpt_reply.txt
+# 3. run the same command again: the reply is checked and script.txt / script.json are written
+# if it finds problems it writes chatgpt_fix.txt: paste that to ChatGPT, save the new reply, run again
+```
+
 ## Run the tests
 
 ```powershell
