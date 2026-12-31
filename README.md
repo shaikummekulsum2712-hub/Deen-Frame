@@ -206,11 +206,19 @@ python -m engine.run "clip.mp4" --video --tts edge
 
 - `--tts edge` uses Microsoft's free online voices (needs internet while it runs; change the voice with `TTS_VOICE`).
   The audio is saved in `voice/` and reused, so running again only re-voices scenes whose text changed.
-- Every scene lasts as long as its real audio. Verse scenes show the Arabic with the English below and the
-  narrator reads only the English. Talk scenes with cutaways show those moments of your original clip on top.
-- Art: the first run draws simple placeholder art in `storage/assets/`. Put your own `background.png`
-  (1080x1920) and `character.png` (transparent PNG) in that folder to replace them.
-- Output in `storage/runs/<clip>/`: `video.mp4`, `description.txt` (credits and the VERIFY list), `script.txt` (real timings).
+- The video is built in this order: greeting ("Assalamu alaikum. Let's look at this video first.") ->
+  the moments of YOUR original clip that the script answers, played WITH their own sound -> a short bridge
+  ("Alright, here is the response.") -> the reply scenes -> a closing line. Change those sentences in
+  `engine/framing.py` (set `BRIDGE = ""` to skip the bridge).
+- Reply scenes last as long as their real audio. Verse scenes show the Arabic with the English below and the
+  narrator reads only the English. `timeline.txt` shows the whole video in order with times.
+- Art goes in `storage/assets/` (the first run draws placeholders so you can see how it works):
+  - `background.png`  your background, 1080x1920 (9:16)
+  - `characters/<pose>.png`  one transparent PNG per pose; the FILE NAME is the pose name
+    (neutral.png, explaining.png, thinking.png, pointing.png ...). `neutral` is the fallback.
+    Special names: `greeting` (used for the intro), `closing` (used for the sign-off), `listening` (while the original clip plays).
+  - In manual script mode, ChatGPT is shown the list of pose names and picks one per scene.
+- Output in `storage/runs/<clip>/`: `video.mp4`, `description.txt` (credits and the VERIFY list), `timeline.txt`.
 - The Arabic font comes from Arial / Segoe UI / DejaVu. If you see boxes instead of letters, set `FONT_PATH` in `.env`.
 
 ## Run the tests

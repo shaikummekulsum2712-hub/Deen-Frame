@@ -76,17 +76,17 @@ def test_manual_run_waits_then_builds_then_reports_problems(tmp_path, db):  # no
     clip = make_clip(tmp_path / "sample.mp4")
     run_pipeline(clip, tmp_path / "runs", llm="mock")
     run_dir = tmp_path / "runs" / "sample"
-    final = run_pipeline(clip, tmp_path / "runs", llm="mock", output_type="myth_vs_fact", resume=True, script_mode="manual")
+    final = run_pipeline(clip, tmp_path / "runs", llm="mock", output_type="myth_vs_fact", resume=True, script_mode="manual", assets_dir=tmp_path / "assets")
     assert final.get("waiting") and not final.get("script") and (run_dir / "chatgpt_prompt.txt").exists()
     assert final["trace"][-1]["status"] == "waiting"
     # a bad reply: the run fails with the problems and writes the message to paste back
     (run_dir / "chatgpt_reply.txt").write_text("not json at all")
-    failed = run_pipeline(clip, tmp_path / "runs", llm="mock", output_type="myth_vs_fact", rewrite=True, script_mode="manual")
+    failed = run_pipeline(clip, tmp_path / "runs", llm="mock", output_type="myth_vs_fact", rewrite=True, script_mode="manual", assets_dir=tmp_path / "assets")
     assert failed.get("error") and (run_dir / "chatgpt_fix.txt").exists()
     # a good reply (talk only: the mock research found no verses)
-    talk = {"verdict": "v", "scenes": [{"kind": "talk", "text": "Short answer first. " * 80 + "That is it."}]}
+    talk = {"verdict": "v", "scenes": [{"kind": "talk", "pose": "neutral", "text": "Short answer first. " * 80 + "That is it."}]}
     (run_dir / "chatgpt_reply.txt").write_text(json.dumps(talk))
-    ok = run_pipeline(clip, tmp_path / "runs", llm="mock", output_type="myth_vs_fact", rewrite=True, script_mode="manual")
+    ok = run_pipeline(clip, tmp_path / "runs", llm="mock", output_type="myth_vs_fact", rewrite=True, script_mode="manual", assets_dir=tmp_path / "assets")
     assert not ok.get("error"), ok.get("error")
     assert ok["script"]["scenes"] and "TALK" in (run_dir / "script.txt").read_text()
 
@@ -139,3 +139,13 @@ def test_packet_ends_with_rules_and_checklist():
     packet = build_packet(ANALYSIS, "myth_vs_fact", RESEARCH, [], {"segments": SEGMENTS}, 90)
     assert packet.index("ORIGINAL CLIP SEGMENTS") < packet.index("=== RULES") < packet.index("=== CHECKLIST")
     assert "excerpt" in packet and "mishears numbers" in packet
+
+
+def test_unknown_pose_is_a_problem_and_pose_reaches_the_scene():
+    bad = {"verdict": "v", "scenes": [{"kind": "talk", "text": "Short answer first. " * 6, "pose": "dancing"}]}
+    assert "pose 'dancing' is not in the list" in " | ".join(check_reply(reply_of(bad), EVIDENCE, 1, 20, poses=["neutral", "explaining"]))
+    good = {"verdict": "v", "scenes": [{"kind": "talk", "text": "One idea here. Another idea there. " * 4, "pose": "explaining"}]}
+    script = build_manual_script(reply_of(good), EVIDENCE, None, "myth_vs_fact", 90, [], [])
+    assert {s.pose for s in script.scenes} == {"explaining"}
+    packet = build_packet(ANALYSIS, "myth_vs_fact", RESEARCH, [], None, 90, ["neutral", "explaining"])
+    assert "CHARACTER POSES" in packet and "neutral, explaining" in packet and "Do NOT write a greeting" in packet

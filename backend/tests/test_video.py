@@ -12,8 +12,9 @@ import pytest
 from PIL import Image
 
 from app.config import settings
-from engine.cards import H, W, caption_chunks, caption_png, ensure_assets, verse_card_png
+from engine.cards import H, W, caption_chunks, caption_png, ensure_assets, pick_pose, verse_card_png
 from engine.errors import EngineError
+from engine.framing import build_timeline, claim_ranges, format_timeline
 from engine.media import probe
 from engine.render import PAD_SECONDS
 from engine.run import run_pipeline
@@ -53,24 +54,26 @@ def test_cards_have_the_right_size_and_long_verses_fit(tmp_path):
 
 
 def test_placeholder_assets_are_made_once_and_not_overwritten(tmp_path):
-    bg, ch, placeholders = ensure_assets(tmp_path / "assets")
-    assert placeholders and Image.open(bg).size == (W, H) and Image.open(ch).mode == "RGBA"
-    Image.new("RGB", (W, H), "red").save(bg)  # the user's own art
-    bg2, _, _ = ensure_assets(tmp_path / "assets")
-    assert Image.open(bg2).getpixel((5, 5)) == (255, 0, 0)
+    bg, poses, placeholders = ensure_assets(tmp_path / "assets")
+    assert placeholders and Image.open(bg).size == (W, H) and set(poses) == {"neutral", "explaining"}
+    assert Image.open(poses["neutral"]).mode == "RGBA"
+    Image.new("RGB", (W, H), "red").save(bg)  # the user's own background
+    Image.new("RGBA", (50, 80), "blue").save(tmp_path / "assets" / "characters" / "Thinking.PNG")  # and a new pose
+    bg2, poses2, _ = ensure_assets(tmp_path / "assets")
+    assert Image.open(bg2).getpixel((5, 5)) == (255, 0, 0) and "thinking" in poses2
+    assert pick_pose(poses2, "thinking") == poses2["thinking"] and pick_pose(poses2, "nonsense") == poses2["neutral"]
 
 
 def test_voice_uses_real_durations_and_reuses_unchanged_audio(tmp_path):
-    script, info = run_voice(make_script(), tmp_path / "voice", "mock")
+    scenes, info = run_voice(make_script().scenes, tmp_path / "voice", "mock")
     assert info["note"].startswith("3 new")
-    for s in script.scenes:
+    for s in scenes:
         assert s.audio and abs(s.seconds - probe(s.audio).duration) < 0.05
-    assert script.total_seconds == round(sum(s.seconds for s in script.scenes), 1)
-    _, again = run_voice(make_script(), tmp_path / "voice", "mock")
+    _, again = run_voice(make_script().scenes, tmp_path / "voice", "mock")
     assert again["note"].startswith("0 new")
     assert spoken_text("[There shall be]  no   compulsion") == "There shall be no compulsion"
     with pytest.raises(EngineError, match="Unknown TTS"):
-        run_voice(make_script(), tmp_path / "v2", "nope")
+        run_voice(make_script().scenes, tmp_path / "v2", "nope")
 
 
 def test_edge_without_internet_fails_with_a_clear_message(tmp_path, monkeypatch):
@@ -86,7 +89,32 @@ def test_edge_without_internet_fails_with_a_clear_message(tmp_path, monkeypatch)
 
     monkeypatch.setitem(__import__("sys").modules, "edge_tts", Broken)
     with pytest.raises(EngineError, match="needs internet"):
-        run_voice(make_script(), tmp_path / "v", "edge")
+        run_voice(make_script().scenes, tmp_path / "v", "edge")
+
+
+def test_timeline_puts_the_claim_first_then_the_reply_then_the_closing():
+    script = make_script()
+    script.scenes[0].cutaways = [Cutaway(start=10, end=12, text="first claim"), Cutaway(start=12.5, end=14, text="second claim")]
+    script.scenes[2].cutaways = [Cutaway(start=40, end=42, text="later claim")]
+    timeline = build_timeline(script, 60, {"neutral", "greeting"})
+    kinds = [(s.kind, s.role) for s in timeline]
+    assert kinds[0] == ("talk", "intro") and timeline[0].pose == "greeting"
+    assert [s.kind for s in timeline[1:3]] == ["claim", "claim"]  # the two close moments joined, the later one apart
+    first = timeline[1].cutaways[0]
+    assert first.start == 9.7 and first.end == 14.5 and "first claim" in timeline[1].text and "second claim" in timeline[1].text
+    assert kinds[3] == ("talk", "bridge") and kinds[-1] == ("talk", "outro")
+    assert [s.kind for s in timeline[4:-1]] == ["talk", "verse", "talk"]  # the script, untouched
+    assert "Assalamu alaikum" in timeline[0].text and "Jazakallahu" in timeline[-1].text
+    assert "ORIGINAL CLIP" in format_timeline(timeline)
+    assert len(script.scenes) == 3 and script.scenes[0].role is None  # the script itself is not changed
+
+
+def test_no_cutaways_means_no_claim_part():
+    script = make_script()
+    script.scenes[0].cutaways = []
+    timeline = build_timeline(script, 60)
+    assert [s.kind for s in timeline] == ["talk", "talk", "verse", "talk", "talk"]
+    assert timeline[0].text == "Assalamu alaikum." and claim_ranges(script, 60) == []
 
 
 def test_video_end_to_end(tmp_path, db):  # noqa: F811
@@ -95,17 +123,21 @@ def test_video_end_to_end(tmp_path, db):  # noqa: F811
     run_pipeline(clip, tmp_path / "runs", llm="mock", output_type="summary", resume=True)
     run_dir = tmp_path / "runs" / "sample"
     script = Script(**json.loads((run_dir / "script.json").read_text()))
-    script.scenes = script.scenes[:3]  # keep the test quick
+    script.scenes = script.scenes[:2]  # keep the test quick
+    script.scenes[0].cutaways = [Cutaway(start=0.2, end=1.4, text="what they said")]
     (run_dir / "script.json").write_text(script.model_dump_json())
     final = run_pipeline(clip, tmp_path / "runs", llm="mock", video=True, tts="mock", assets_dir=tmp_path / "assets")
     assert not final.get("error"), final.get("error")
+    timeline = final["timeline"]
+    assert [s["kind"] for s in timeline][:3] == ["talk", "claim", "talk"] and timeline[-1]["role"] == "outro"
     info = probe(final["video"])
     assert (info.width, info.height, info.has_audio) == (W, H, True) and abs(info.fps - 30) < 0.1
-    expected = sum(s["seconds"] for s in final["script"]["scenes"]) + PAD_SECONDS * len(final["script"]["scenes"])
-    assert abs(info.duration - expected) < 0.6  # picture and audio follow the real voice length
-    assert (run_dir / "description.txt").exists() and not (run_dir / "render_tmp").exists()
+    expected = sum(s["seconds"] + (0 if s["kind"] == "claim" else PAD_SECONDS) for s in timeline)
+    assert abs(info.duration - expected) < 0.8  # picture and sound follow the real lengths
+    assert (run_dir / "description.txt").exists() and (run_dir / "timeline.txt").exists() and not (run_dir / "render_tmp").exists()
     steps = [t["step"] for t in final["trace"]]
     assert steps[-2:] == ["voice", "render"] and steps[0] == "ingest"
+    assert json.loads((run_dir / "script.json").read_text())["scenes"][0].get("audio") is None  # script.json stays pure
 
 
 def test_video_needs_a_saved_script(tmp_path):

@@ -63,13 +63,16 @@ STRUCTURE AND STYLE
 - Write for the ear: short sentences, direct "you", natural spoken English. Each talk scene is one beat of at most {beat} words.
 - Introduce a verse in the talk scene before it, then show it, then say in your own words why it matters. Do not read it twice.
 
+NOTE: my program adds the greeting ("Assalamu alaikum, let's look at this video first"), the original clip itself and the sign-off
+("Jazakallahu khairan...") around your script. Do NOT write a greeting or a sign-off. Scene 1 gives the verdict right after the viewer has watched the clip.
+
 === FORMAT ===
 {{
   "verdict": "the answer in one plain sentence",
   "scenes": [
-    {{"kind": "talk", "text": "spoken words ...", "seconds": 5.0, "verify": [], "cutaways": [3, 4]}},
+    {{"kind": "talk", "text": "spoken words ...", "pose": "explaining", "seconds": 5.0, "verify": [], "cutaways": [3, 4]}},
     {{"kind": "verse", "evidence_id": "quran:7:157", "excerpt": "exact words copied from the evidence text", "seconds": 9.0}},
-    {{"kind": "talk", "text": "closing line ...", "seconds": 4.0, "verify": [], "cutaways": []}}
+    {{"kind": "talk", "text": "closing line ...", "pose": "neutral", "seconds": 4.0, "verify": [], "cutaways": []}}
   ]
 }}
 ("seconds" is only your estimate; I recompute it. For a verse scene "text" is not needed.)
@@ -80,6 +83,7 @@ STRUCTURE AND STYLE
 [ ] No verse or hadith wording and no numbers typed in any talk scene. No number copied from the clip.
 [ ] Total about {target} seconds (about {words} words of talk). Exactly one concession, and it is not the ending.
 [ ] The last scene is a talk scene with one memorable closing line.
+[ ] Every talk scene has a "pose" from the CHARACTER POSES list.
 [ ] No cutaway index is used twice. Reply is one JSON object only."""
 
 
@@ -90,7 +94,7 @@ def word_budget(evidence: dict, target_seconds: int) -> int:
 
 
 def build_packet(analysis: Analysis, output_type: str, research: dict | None, playbooks: list,
-                 transcript: dict | None, target_seconds: int = 90) -> str:
+                 transcript: dict | None, target_seconds: int = 90, poses: list[str] | None = None) -> str:
     mode = MODES.get(output_type, "verdict_first")
     evidence = collect_evidence(research)
     playbooks = playbooks or [GENERAL_PLAYBOOK]
@@ -105,7 +109,12 @@ def build_packet(analysis: Analysis, output_type: str, research: dict | None, pl
             f"{evidence_listing(evidence)}\n\n"
             f"=== REFERENCE PLAYBOOK (structure only, never its facts) ===\n"
             f"{chr(10).join(playbook_text(p) for p in playbooks)}\n\n"
-            f"=== ORIGINAL CLIP SEGMENTS (for cutaways) ===\n{clip}\n\n{rules}\n")
+            f"=== ORIGINAL CLIP SEGMENTS (for cutaways) ===\n{clip}\n\n"
+            f"=== CHARACTER POSES (give every talk scene a \"pose\", chosen by exact name from this list) ===\n"
+            f"{', '.join(poses) if poses else 'neutral'}\n"
+            "Choose the pose that fits the line (for example explaining for an explanation, thinking for a question, "
+            "pointing when you stress a point). Change pose when the mood changes; do not use one pose for everything.\n\n"
+            f"{rules}\n")
 
 
 def parse_reply(raw: str) -> ManualScript:
@@ -129,7 +138,7 @@ def parse_reply(raw: str) -> ManualScript:
 
 
 def check_reply(reply: ManualScript, evidence: dict, n_segments: int, word_budget: int,
-                target_seconds: int | None = None) -> list[str]:
+                target_seconds: int | None = None, poses: list[str] | None = None) -> list[str]:
     """Every rule, collected into one list of plain-language problems (empty = fine)."""
     problems = []
     talk_text = " ".join(s.text for s in reply.scenes if s.kind == "talk")
@@ -154,6 +163,8 @@ def check_reply(reply: ManualScript, evidence: dict, n_segments: int, word_budge
         else:
             if not s.text.strip():
                 problems.append(f"scene {n}: a talk scene has no text.")
+            if poses and (s.pose or "").lower() not in poses:
+                problems.append(f"scene {n}: pose '{s.pose}' is not in the list. Use exactly one of: {', '.join(poses)}.")
             seconds += len(s.text.split()) / TALK_WORDS_PER_SECOND
             for i in s.cutaways:
                 if i in seen_segments:
@@ -212,7 +223,7 @@ def build_manual_script(reply: ManualScript, evidence: dict, transcript: dict | 
         for k, beat in enumerate(beats):
             last = k == len(beats) - 1
             scenes.append(ScriptScene(
-                kind="talk", text=beat, seconds=round(len(beat.split()) / TALK_WORDS_PER_SECOND, 1),
+                kind="talk", text=beat, seconds=round(len(beat.split()) / TALK_WORDS_PER_SECOND, 1), pose=s.pose,
                 verify=list(s.verify) if last else [],
                 cutaways=[Cutaway(start=segments[i]["start"], end=segments[i]["end"], text=segments[i]["text"].strip())
                           for i in sorted(set(s.cutaways))] if k == 0 else []))

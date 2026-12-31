@@ -5,7 +5,7 @@
 #         edge  = Microsoft's online neural voices through the free edge-tts package. No key, no
 #                 money, but it needs internet and is not an official API (it could change).
 #         mock  = silent audio of the estimated length, to test the whole pipeline offline.
-# HOW:  run_voice() loops over the scenes. Each audio file is named with a hash of
+# HOW:  run_voice() loops over the timeline's scenes (clip moments are skipped: they keep their own sound). Each audio file is named with a hash of
 #       (provider, voice, rate, text), so running again with unchanged text re-uses the file
 #       and a changed sentence only re-generates that one scene. Verse scenes speak only the
 #       English text (the Arabic is shown, not read). The network call is retried a few times.
@@ -20,7 +20,7 @@ from pathlib import Path
 from app.config import settings
 from engine.errors import EngineError
 from engine.media import probe
-from engine.schemas import Script
+from engine.schemas import ScriptScene
 
 RETRIES = 3
 MOCK_WORDS_PER_SECOND = 2.5
@@ -61,7 +61,7 @@ def _edge_audio(text: str, path: Path):
         "Check your connection and the voice name (TTS_VOICE), or run with --tts mock to test without a voice.")
 
 
-def run_voice(script: Script, out_dir: Path, provider: str = "mock") -> tuple[Script, dict]:
+def run_voice(scenes: list[ScriptScene], out_dir: Path, provider: str = "mock") -> tuple[list[ScriptScene], dict]:
     if provider not in ("mock", "edge"):
         raise EngineError(f"Unknown TTS provider '{provider}'. Use mock or edge.")
     if provider == "edge":
@@ -72,7 +72,9 @@ def run_voice(script: Script, out_dir: Path, provider: str = "mock") -> tuple[Sc
     out_dir.mkdir(parents=True, exist_ok=True)
     ext = "wav" if provider == "mock" else "mp3"
     made = reused = 0
-    for n, scene in enumerate(script.scenes):
+    for n, scene in enumerate(scenes):
+        if scene.kind == "claim":  # the original clip brings its own sound and length
+            continue
         text = spoken_text(scene.text)
         key = hashlib.sha1(f"{provider}|{settings.tts_voice}|{settings.tts_rate}|{text}".encode()).hexdigest()[:8]
         path = out_dir / f"scene_{n:02d}_{key}.{ext}"
@@ -83,7 +85,6 @@ def run_voice(script: Script, out_dir: Path, provider: str = "mock") -> tuple[Sc
             made += 1
         scene.audio = str(path)
         scene.seconds = round(probe(path).duration, 2)  # the real length replaces the estimate
-    script.total_seconds = round(sum(s.seconds for s in script.scenes), 1)
     voice = f"edge:{settings.tts_voice}" if provider == "edge" else "mock"
-    return script, {"model": voice, "status": "ok", "attempts": 1, "retries": 0,
+    return scenes, {"model": voice, "status": "ok", "attempts": 1, "retries": 0,
                     "note": f"{made} new, {reused} reused"}

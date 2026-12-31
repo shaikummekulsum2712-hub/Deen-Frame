@@ -99,20 +99,21 @@ def caption_png(text: str, path: Path) -> Path:
     box_h = line_h * len(lines) + 60
     img = Image.new("RGBA", (W, box_h + 40), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    _box(d, (60, 10, W - 74, 10 + box_h), PAPER, radius=24, border=7, shadow=12)
+    d.rounded_rectangle((60, 10, W - 60, 10 + box_h), 30, fill=(20, 24, 20, 190))  # plain dark panel, white text
     for i, line in enumerate(lines):
-        d.text((W // 2 - 7, 10 + 30 + i * line_h + line_h // 2), line, font=fnt, fill=INK, anchor="mm")
+        d.text((W // 2, 10 + 30 + i * line_h + line_h // 2), line, font=fnt, fill="white", anchor="mm")
     img.save(path)
     return path
 
 
-def tag_png(text: str, path: Path, fill: str = LIME) -> Path:
-    fnt = font(38)
-    width = int(ImageDraw.Draw(Image.new("RGBA", (10, 10))).textlength(text, font=fnt)) + 56
-    img = Image.new("RGBA", (width + 24, 100), (0, 0, 0, 0))
+def tag_png(text: str, path: Path, fill: str = "#FF8D7A") -> Path:
+    """A small label pill, e.g. ORIGINAL CLIP."""
+    fnt = font(36)
+    width = int(ImageDraw.Draw(Image.new("RGBA", (10, 10))).textlength(text, font=fnt)) + 48
+    img = Image.new("RGBA", (width, 76), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    _box(d, (4, 4, 4 + width, 78), fill, radius=18, border=6, shadow=9)
-    d.text((4 + width // 2, 41), text, font=fnt, fill=INK, anchor="mm")
+    d.rounded_rectangle((0, 0, width - 1, 75), 36, fill=fill)
+    d.text((width // 2, 38), text, font=fnt, fill=INK, anchor="mm")
     img.save(path)
     return path
 
@@ -138,31 +139,60 @@ def verse_card_png(reference: str, arabic: str, english: str, credit: str, path:
         total = 120 + len(ar_lines) * ar_h + 50 + len(en_lines) * en_h + 120
     img = Image.new("RGBA", (W, total + 60), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    _box(d, (60, 30, W - 76, 30 + total), PAPER, radius=34, border=9, shadow=16)
+    d.rounded_rectangle((60, 30, W - 60, 30 + total), 36, fill=(20, 24, 20, 225))  # plain dark panel, light text
+    d.text((W // 2, 30 + 62), reference, font=font(44), fill="#D3ED55", anchor="mm")
     y = 30 + 120
     for line in ar_lines:
         shown, kw = layout(line, True)
-        d.text((W // 2 - 8, y + ar_h // 2), shown, font=ar_f, fill=INK, anchor="mm", **kw)
+        d.text((W // 2, y + ar_h // 2), shown, font=ar_f, fill="white", anchor="mm", **kw)
         y += ar_h
     y += 25
-    d.line((200, y, W - 216, y), fill=INK, width=5)
+    d.line((200, y, W - 200, y), fill="#8A918A", width=3)
     y += 25
     for line in en_lines:
-        d.text((W // 2 - 8, y + en_h // 2), line, font=en_f, fill=INK, anchor="mm")
+        d.text((W // 2, y + en_h // 2), line, font=en_f, fill="#EDEBE4", anchor="mm")
         y += en_h
-    d.text((W // 2 - 8, 30 + total - 38), credit, font=font(26), fill="#555B54", anchor="mm")
-    ref = font(42)
-    rw = int(d.textlength(reference, font=ref)) + 60
-    _box(d, (W // 2 - 8 - rw // 2, 4, W // 2 - 8 + rw // 2, 82), LIME, radius=20, border=7, shadow=10)
-    d.text((W // 2 - 8, 43), reference, font=ref, fill=INK, anchor="mm")
+    d.text((W // 2, 30 + total - 38), credit, font=font(26), fill="#9AA29A", anchor="mm")
     img.save(path)
     return path
 
 
-def ensure_assets(assets_dir: Path) -> tuple[Path, Path, bool]:
-    """Return (background, character, using_placeholders). Missing files are drawn as simple placeholders."""
+DEFAULT_POSE = "neutral"
+
+
+def list_poses(assets_dir: Path) -> dict[str, Path]:
+    """Pose name -> picture. Every PNG in assets/characters is a pose; the file name is the pose name."""
+    folder = Path(assets_dir) / "characters"
+    files = sorted(p for p in folder.iterdir() if p.suffix.lower() == ".png") if folder.exists() else []
+    poses = {p.stem.lower(): p for p in files}
+    old = Path(assets_dir) / "character.png"  # the single-picture layout of the first version
+    if not poses and old.exists():
+        poses = {DEFAULT_POSE: old}
+    return poses
+
+
+def _draw_placeholder(path: Path, arm: str | None, mouth: str):
+    img = Image.new("RGBA", (700, 1000), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    if arm == "up":
+        d.rounded_rectangle((520, 250, 640, 560), 55, fill=LIME, outline=INK, width=10)
+    d.rounded_rectangle((110, 380, 590, 990), 120, fill=LIME, outline=INK, width=10)  # body
+    d.ellipse((190, 40, 510, 360), fill=PAPER, outline=INK, width=10)  # head
+    for x in (280, 420):
+        d.ellipse((x - 16, 175, x + 16, 207), fill=INK)  # eyes
+    if mouth == "smile":
+        d.arc((290, 215, 410, 300), 20, 160, fill=INK, width=8)
+    else:
+        d.ellipse((330, 240, 370, 280), fill=INK)  # open mouth: talking
+    img.save(path)
+
+
+def ensure_assets(assets_dir: Path) -> tuple[Path, dict[str, Path], bool]:
+    """Return (background, poses, using_placeholders). Missing art is drawn as simple placeholders.
+    Your own art: storage/assets/background.png and storage/assets/characters/<pose name>.png."""
+    assets_dir = Path(assets_dir)
     assets_dir.mkdir(parents=True, exist_ok=True)
-    bg, ch = assets_dir / "background.png", assets_dir / "character.png"
+    bg = assets_dir / "background.png"
     placeholders = False
     if not bg.exists():
         placeholders = True
@@ -173,14 +203,19 @@ def ensure_assets(assets_dir: Path) -> tuple[Path, Path, bool]:
         d.rectangle((0, 1700, W, H), fill=LIME)
         d.line((0, 1700, W, 1700), fill=INK, width=10)
         img.save(bg)
-    if not ch.exists():
+    poses = list_poses(assets_dir)
+    if not poses:
         placeholders = True
-        img = Image.new("RGBA", (700, 1000), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        d.rounded_rectangle((110, 380, 590, 990), 120, fill=LIME, outline=INK, width=10)  # body
-        d.ellipse((190, 40, 510, 360), fill=PAPER, outline=INK, width=10)  # head
-        for x in (280, 420):
-            d.ellipse((x - 16, 175, x + 16, 207), fill=INK)  # eyes
-        d.arc((290, 215, 410, 300), 20, 160, fill=INK, width=8)  # smile
-        img.save(ch)
-    return bg, ch, placeholders
+        (assets_dir / "characters").mkdir(exist_ok=True)
+        _draw_placeholder(assets_dir / "characters" / "neutral.png", None, "smile")
+        _draw_placeholder(assets_dir / "characters" / "explaining.png", "up", "open")
+        poses = list_poses(assets_dir)
+    return bg, poses, placeholders
+
+
+def pick_pose(poses: dict[str, Path], wanted: str | None, *fallbacks: str) -> Path:
+    """The picture for a pose name; an unknown or empty name falls back to the first name that exists."""
+    for name in (wanted, *fallbacks, DEFAULT_POSE):
+        if name and name.lower() in poses:
+            return poses[name.lower()]
+    return next(iter(poses.values()))

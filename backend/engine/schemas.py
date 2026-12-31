@@ -168,7 +168,7 @@ class Cutaways(BaseModel):
 
 
 class ScriptScene(BaseModel):
-    kind: Literal["talk", "verse"]
+    kind: Literal["talk", "verse", "claim"]  # claim = a moment of the ORIGINAL clip played with its own sound (video step only)
     text: str  # what is spoken. For a verse scene this is the translation from the database.
     seconds: float
     evidence_id: str | None = None
@@ -179,6 +179,8 @@ class ScriptScene(BaseModel):
     verify: list[str] = []  # things a human must check before publishing (talk scenes)
     cutaways: list[Cutaway] = []  # moments of the original clip to show during this scene
     audio: str | None = None  # path of this scene's narration (set by the voice step)
+    pose: str | None = None  # name of the character picture to show (a file in storage/assets/characters)
+    role: Literal["intro", "bridge", "outro"] | None = None  # framing lines added around the script by the video step
 
 
 class Script(BaseModel):
@@ -202,6 +204,7 @@ class ManualScene(BaseModel):
     text: str = ""  # talk scenes: the spoken words. Verse scenes: leave empty, the database text is used.
     evidence_id: str | None = None  # verse scenes: copied from the evidence list
     excerpt: str | None = None  # verse scenes: optional exact words of a long verse to read aloud
+    pose: str | None = None  # talk scenes: a pose name from the list in the prompt
     seconds: float | None = None  # ChatGPT's own estimate; the engine recomputes it from the words
     verify: list[str] = []  # talk scenes: things a human must check (facts not in our sources)
     cutaways: list[int] = []  # talk scenes: indexes of original-clip segments to show

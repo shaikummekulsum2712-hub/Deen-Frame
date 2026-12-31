@@ -28,6 +28,7 @@
 #       Big data (the transcript) is stored as plain dicts in state and as files in the
 #       run folder, never as media blobs in the state.
 
+import json
 import operator
 from pathlib import Path
 from typing import Annotated, TypedDict
@@ -41,8 +42,10 @@ from engine.llm import get_llm
 from engine.media import extract_audio, probe
 from engine.playbooks import find_playbooks
 from engine.research import research_decision, run_research
-from engine.schemas import Analysis, Playbook, ResearchResult, Script, Transcript
+from engine.schemas import Analysis, Playbook, ResearchResult, Script, ScriptScene, Transcript
 from engine.manual_script import build_manual_script, build_packet, check_reply, fix_message, parse_reply, word_budget
+from engine.cards import ensure_assets
+from engine.framing import build_timeline, format_timeline
 from engine.render import run_render
 from engine.tts import run_voice
 from engine.script import MAX_SCRIPT_EVIDENCE, collect_evidence, format_script, run_script
@@ -65,6 +68,7 @@ class State(TypedDict, total=False):
     target_seconds: int
     script_mode: str  # "auto" (the LLM writes it) or "manual" (you paste it to ChatGPT and back)
     make_video: bool  # set by --video: voice + render the saved script
+    timeline: list  # the whole video in order: greeting, original-clip moments, bridge, reply, closing
     video: str
     waiting: str  # set when the run stopped to wait for you (manual mode)
     error: str
@@ -145,8 +149,9 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
         target = state.get("target_seconds", 90)
         reply_path = run_dir / "chatgpt_reply.txt"
         if not reply_path.exists():
+            pose_names = list(ensure_assets(Path(assets_dir))[1])  # makes placeholder poses on a first run
             packet = build_packet(analysis, state["output_type"], state.get("research"), playbooks,
-                                  state.get("transcript"), target)
+                                  state.get("transcript"), target, pose_names)
             (run_dir / "chatgpt_prompt.txt").write_text(packet, encoding="utf-8")
             return {"waiting": f"Open {run_dir / 'chatgpt_prompt.txt'}, paste all of it into ChatGPT, save ChatGPT's reply "
                                f"as {reply_path}, then run the same command again.",
@@ -155,7 +160,8 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
         segments = state.get("transcript", {}).get("segments", [])
         try:
             reply = parse_reply(reply_path.read_text(encoding="utf-8"))
-            problems = check_reply(reply, evidence, len(segments), word_budget(evidence, target), target)
+            problems = check_reply(reply, evidence, len(segments), word_budget(evidence, target), target,
+                                  list(ensure_assets(Path(assets_dir))[1]))
         except ValueError as e:
             reply, problems = None, [str(e)]
         if problems:
@@ -184,15 +190,19 @@ def build_graph(asr: str = "mock", llm_provider: str = "mock", domain: str = "is
     @traced("voice")
     def voice_step(state: State):
         run_dir = Path(state["run_dir"])
-        script, info = run_voice(Script(**state["script"]), run_dir / "voice", tts)
-        (run_dir / "script.json").write_text(script.model_dump_json(indent=2), encoding="utf-8")
-        (run_dir / "script.txt").write_text(format_script(script), encoding="utf-8")  # now with real timings
-        return {"script": script.model_dump(mode="json"), "_info": info}
+        script = Script(**state["script"])
+        _, poses, _ = ensure_assets(Path(assets_dir))
+        clip = Path(state["clip"])
+        timeline = build_timeline(script, probe(clip).duration if clip.exists() else None, set(poses))
+        timeline, info = run_voice(timeline, run_dir / "voice", tts)
+        (run_dir / "timeline.json").write_text(json.dumps([s.model_dump(mode="json") for s in timeline], indent=2), encoding="utf-8")
+        (run_dir / "timeline.txt").write_text(format_timeline(timeline), encoding="utf-8")  # the video in order, real timings
+        return {"timeline": [s.model_dump(mode="json") for s in timeline], "_info": info}
 
     @traced("render")
     def render_step(state: State):
-        path, info = run_render(Script(**state["script"]), Path(state["clip"]), Path(state["run_dir"]),
-                                Path(assets_dir), captions)
+        path, info = run_render([ScriptScene(**s) for s in state["timeline"]], state["script"]["verdict"],
+                                Path(state["clip"]), Path(state["run_dir"]), Path(assets_dir), captions)
         return {"video": str(path), "_info": info}
 
     def route(state: State):

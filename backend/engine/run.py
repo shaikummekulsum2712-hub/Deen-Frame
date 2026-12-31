@@ -127,7 +127,10 @@ def main():
     if final.get("error"):
         raise SystemExit(1)
     if final.get("video"):
-        print_script(final["script"])
+        from engine.framing import format_timeline
+        from engine.schemas import ScriptScene
+
+        print("\n" + format_timeline([ScriptScene(**s) for s in final["timeline"]]))
         print(f"\nVIDEO: {final['video']}\nCredits and things to verify: {final['run_dir']}/description.txt")
     elif final.get("waiting"):
         print_research(final["research"])
