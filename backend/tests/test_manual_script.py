@@ -137,5 +137,5 @@ def test_stricter_rules_catch_the_first_real_script_mistakes():
 
 def test_packet_ends_with_rules_and_checklist():
     packet = build_packet(ANALYSIS, "myth_vs_fact", RESEARCH, [], {"segments": SEGMENTS}, 90)
-    assert packet.index("ORIGINAL CLIP SEGMENTS") < packet.index("RULES") < packet.index("CHECKLIST")
+    assert packet.index("ORIGINAL CLIP SEGMENTS") < packet.index("=== RULES") < packet.index("=== CHECKLIST")
     assert "excerpt" in packet and "mishears numbers" in packet
