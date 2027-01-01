@@ -15,6 +15,16 @@ import time
 
 from engine.errors import EngineError
 
+# The website sets this to a function; every step then reports "running" when it starts and its
+# finished entry when it ends, so the page can show live progress. None = nobody is listening
+# (the command line). One run at a time, so a single module-level variable is enough.
+listener = None
+
+
+def notify(entry: dict):
+    if listener is not None:
+        listener(entry)
+
 
 def traced(name: str):
     def decorator(fn):
@@ -26,6 +36,7 @@ def traced(name: str):
                 "tool_calls": [],
             }
             start = time.perf_counter()
+            notify({"step": name, "status": "running", "started": time.time()})
             try:
                 update = fn(state) or {}
             except EngineError as e:
@@ -38,6 +49,7 @@ def traced(name: str):
             entry.update(update.pop("_info", {}))
             entry["seconds"] = round(time.perf_counter() - start, 3)
             update["trace"] = [entry]
+            notify(entry)
             return update
 
         return wrapper

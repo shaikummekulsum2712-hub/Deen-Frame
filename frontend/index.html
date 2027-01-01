@@ -1,0 +1,73 @@
+<!--
+WHAT: The website's page (one HTML file). It holds the structure: header, the tabs, and the
+      cards for "Upload a clip", "Progress", "What the clip says" and "Earlier runs".
+WHY:  HTML is only the skeleton. The look is in style.css and the behaviour is in app.js,
+      so each file has one job and is easy to read.
+HOW:  Plain HTML, no framework. The FastAPI app serves this folder at http://127.0.0.1:8000/.
+      JavaScript finds elements here by their id (for example id="steps") and fills them in.
+      The `hidden` attribute hides a card until there is something to show.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Deen Frame</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="logo">DEEN<span>FRAME</span></div>
+    <nav class="tabs">
+      <a class="tab active">1 Upload</a>
+      <a class="tab soon" title="Coming next">2 Review</a>
+      <a class="tab soon" title="Coming next">3 Video</a>
+      <a class="tab soon" title="Coming next">4 Assets</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="card" id="upload-card">
+      <h2><span class="num">1</span> Upload a clip</h2>
+      <p class="hint">The video you want to answer. The engine listens to it, writes down what is said and works out the claim.</p>
+      <form id="upload-form">
+        <label class="file" id="file-label">
+          <input type="file" id="file" accept="video/*" required>
+          <span id="file-name">Choose a video file</span>
+        </label>
+        <div class="row">
+          <label>Transcription
+            <select id="asr"></select>
+          </label>
+          <label>AI model
+            <select id="llm"></select>
+          </label>
+        </div>
+        <p class="warn" id="warning" hidden></p>
+        <button type="submit" id="start">Start</button>
+      </form>
+    </section>
+
+    <section class="card" id="progress-card" hidden>
+      <h2><span class="num">2</span> Progress <span class="chip" id="run-status"></span></h2>
+      <p class="hint" id="run-meta"></p>
+      <ol id="steps" class="steps"></ol>
+      <p class="error" id="error" hidden></p>
+    </section>
+
+    <section class="card" id="result-card" hidden>
+      <h2><span class="num">3</span> What the clip says</h2>
+      <div id="result"></div>
+      <p class="hint">Next comes the Review page: pick the kind of reply and build the script.</p>
+    </section>
+
+    <section class="card" id="history-card">
+      <h2>Earlier runs</h2>
+      <ul id="history" class="history"></ul>
+      <p class="hint" id="history-empty" hidden>Nothing yet. Upload your first clip above.</p>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

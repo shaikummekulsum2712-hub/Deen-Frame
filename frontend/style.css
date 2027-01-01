@@ -1,0 +1,122 @@
+/*
+WHAT: How the page looks: colours, thick borders, hard shadows, the cards, the progress rows.
+WHY:  Neo-brutalism is simple to write by hand: flat colours, thick ink borders, and a hard
+      offset shadow instead of a soft blur. It needs no framework, just a few repeated rules.
+HOW:  The colours are defined once as variables at the top (:root) and used everywhere with
+      var(--name). Change a colour there and the whole site changes. The .card rule is the
+      signature look: border + offset shadow. Buttons "press down" on click by moving onto
+      their own shadow. The layout is one centered column that works on a phone too.
+*/
+
+:root {
+  --charcoal: #222622;
+  --paper: #F1EEE6;
+  --lime: #D3ED55;
+  --coral: #FF8D7A;
+  --peri: #A8BFFA;
+  --ink: #20251F;
+  --border: 3px solid var(--ink);
+  --shadow: 6px 6px 0 var(--ink);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  line-height: 1.5;
+}
+
+.top {
+  background: var(--charcoal);
+  color: var(--paper);
+  border-bottom: var(--border);
+  padding: 14px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+}
+.logo { font-family: "Arial Black", Impact, sans-serif; font-size: 26px; letter-spacing: 1px; }
+.logo span { background: var(--lime); color: var(--ink); padding: 0 8px; margin-left: 6px; border: var(--border); }
+
+.tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.tab {
+  border: var(--border); background: var(--paper); color: var(--ink);
+  padding: 6px 14px; font-weight: 800; border-radius: 0; box-shadow: 3px 3px 0 var(--lime);
+}
+.tab.active { background: var(--lime); }
+.tab.soon { opacity: .45; box-shadow: none; cursor: not-allowed; }
+
+main { max-width: 820px; margin: 28px auto; padding: 0 16px 60px; display: grid; gap: 26px; }
+
+.card {
+  background: #fff;
+  border: var(--border);
+  box-shadow: var(--shadow);
+  padding: 20px 22px;
+}
+.card h2 { margin: 0 0 6px; font-family: "Arial Black", Impact, sans-serif; font-size: 22px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.num { background: var(--peri); border: var(--border); width: 34px; height: 34px; display: inline-grid; place-items: center; font-size: 18px; }
+.hint { margin: 4px 0 14px; color: #4a5048; }
+
+form { display: grid; gap: 14px; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 560px) { .row { grid-template-columns: 1fr; } }
+label { font-weight: 800; display: grid; gap: 6px; }
+
+.file {
+  border: 3px dashed var(--ink); background: var(--paper); padding: 22px; text-align: center; cursor: pointer; font-weight: 800;
+}
+.file:hover, .file.has-file { background: var(--lime); border-style: solid; }
+.file input { display: none; }
+
+select {
+  font: inherit; font-weight: 600; padding: 9px 10px; border: var(--border); background: #fff; border-radius: 0;
+}
+
+button {
+  font: inherit; font-weight: 900; font-size: 18px; padding: 12px 20px; cursor: pointer;
+  background: var(--lime); color: var(--ink); border: var(--border); box-shadow: var(--shadow); border-radius: 0;
+  transition: transform .06s, box-shadow .06s;
+}
+button:hover { background: #c6e23f; }
+button:active { transform: translate(6px, 6px); box-shadow: 0 0 0 var(--ink); }
+button:disabled { background: #ddd; cursor: not-allowed; box-shadow: none; transform: none; }
+
+.warn { background: var(--coral); border: var(--border); padding: 8px 12px; margin: 0; font-weight: 700; }
+.error { background: var(--coral); border: var(--border); padding: 10px 14px; margin: 14px 0 0; font-weight: 700; white-space: pre-wrap; }
+
+.chip {
+  font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; font-weight: 900; text-transform: uppercase;
+  padding: 2px 10px; border: var(--border); background: var(--paper);
+}
+.chip.running { background: var(--peri); }
+.chip.done, .chip.ok { background: var(--lime); }
+.chip.failed { background: var(--coral); }
+
+.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.step { border: var(--border); padding: 10px 14px; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; background: var(--paper); }
+.step.running { background: var(--peri); }
+.step.ok { background: #f3fbd0; }
+.step.failed { background: var(--coral); }
+.step .name { font-weight: 900; }
+.step .detail { grid-column: 1 / -1; font-size: 14px; color: #3d443c; }
+.step .time { font-variant-numeric: tabular-nums; font-weight: 700; }
+.dots::after { content: ""; animation: dots 1.2s steps(4, end) infinite; }
+@keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+
+#result dl { margin: 0; display: grid; gap: 12px; }
+#result dt { font-weight: 900; text-transform: uppercase; font-size: 13px; letter-spacing: .5px; }
+#result dd { margin: 2px 0 0; }
+.pill { display: inline-block; border: var(--border); background: var(--lime); padding: 1px 10px; margin: 2px 6px 2px 0; font-weight: 700; font-size: 14px; }
+
+.history { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.history li {
+  border: var(--border); padding: 8px 12px; display: flex; gap: 10px; align-items: center; justify-content: space-between; cursor: pointer; background: var(--paper);
+}
+.history li:hover { background: var(--lime); }
+.history .tags { font-size: 13px; color: #4a5048; }

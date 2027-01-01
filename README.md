@@ -192,6 +192,21 @@ python -m engine.run clip.mp4 --llm openrouter --rewrite --output-type education
 # if it finds problems it writes chatgpt_fix.txt: paste that to ChatGPT, save the new reply, run again
 ```
 
+## The website (page 1: upload a clip and watch progress)
+
+```powershell
+cd backend
+python -m uvicorn app.main:app --reload
+# open http://127.0.0.1:8000
+```
+
+- `frontend/` holds the page (plain HTML, CSS and JavaScript). The same FastAPI app serves it, so there is one server and nothing to build.
+- Pick a video, a transcription choice and an AI model, press Start. The page asks the server every second how the run is going and shows each step with its time, model and tokens.
+- One run at a time (transcription and the free AI models are heavy and rate-limited). Earlier runs are listed at the bottom; click one to see it again.
+- The website works on the same files as the command line (`storage/runs/<name>/`), so both show the same runs.
+- If the database is not reachable the server still starts (only a warning is logged); this page does not need it yet.
+- Pages 2 to 4 (Review, Video, Assets) are built one at a time after this one.
+
 ## Voice and video (script.json -> video.mp4)
 
 Once you are happy with `script.json` (edit it by hand if you like), one command makes the voice
