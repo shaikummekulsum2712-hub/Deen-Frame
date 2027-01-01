@@ -218,6 +218,8 @@ python -m engine.run "clip.mp4" --video --tts edge
     (neutral.png, explaining.png, thinking.png, pointing.png ...). `neutral` is the fallback.
     Special names: `greeting` (used for the intro), `closing` (used for the sign-off), `listening` (while the original clip plays).
   - In manual script mode, ChatGPT is shown the list of pose names and picks one per scene.
+- While the reply talks, a still picture from your original clip stays at the top (the moment the scene answers, or the last one shown).
+- Check your pictures before rendering: `python -m engine.check_assets` (it tells you about missing transparency, leftover placeholders, wrong sizes).
 - Output in `storage/runs/<clip>/`: `video.mp4`, `description.txt` (credits and the VERIFY list), `timeline.txt`.
 - The Arabic font comes from Arial / Segoe UI / DejaVu. If you see boxes instead of letters, set `FONT_PATH` in `.env`.
 

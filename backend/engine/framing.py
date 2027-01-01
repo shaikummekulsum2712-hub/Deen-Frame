@@ -9,6 +9,8 @@
 #       The claim moments are the cutaways the script step picked (the moments each reply
 #       answers). They are sorted by time, padded a little so no word is cut, and joined when
 #       they are close together. Edit the sentences below to change the greeting and closing.
+#       While the reply talks, a still picture from the original clip stays at the top: the moment
+#       the current scene answers, or the last one shown (frame_at = second of the clip).
 #       If the script has no cutaways, there is no claim part and the intro is only the greeting.
 
 from engine.schemas import Cutaway, Script, ScriptScene
@@ -58,8 +60,11 @@ def build_timeline(script: Script, clip_seconds: float | None, pose_names: set[s
         timeline.append(ScriptScene(kind="claim", text=c.text, seconds=round(c.end - c.start, 2), cutaways=[c]))
     if claims and BRIDGE:
         timeline.append(_talk(BRIDGE, "bridge", None))
+    shown = (claims[0].start + claims[0].end) / 2 if claims else None  # the picture on screen at the start of the reply
     for s in script.scenes:
-        timeline.append(s.model_copy(deep=True, update={"audio": None}))
+        if s.cutaways:  # this scene answers a particular moment: show a picture from it
+            shown = (s.cutaways[0].start + s.cutaways[0].end) / 2
+        timeline.append(s.model_copy(deep=True, update={"audio": None, "frame_at": round(shown, 2) if shown is not None and s.kind == "talk" else None}))
     timeline.append(_talk(OUTRO, "outro", closing))
     return timeline
 

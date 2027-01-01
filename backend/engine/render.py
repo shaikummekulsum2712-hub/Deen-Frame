@@ -9,7 +9,8 @@
 #         claim scene  the original clip's moment with ITS OWN sound: the clip fills the top 45%
 #                      (a blurred copy behind it if it is not the same shape), the character
 #                      waits below under an "ORIGINAL CLIP" tag.
-#         talk scene   background, the scene's character pose, captions timed across the audio.
+#         talk scene   background, the scene's character pose, captions timed across the audio, and
+#                      a still picture from the original clip at the top (the moment being answered).
 #         verse scene  background and the verse card: Arabic on top, English below, credit at the
 #                      bottom. The English is what the narrator reads.
 #       All text is drawn by cards.py as PNGs and laid over the video with FFmpeg's overlay filter.
@@ -22,12 +23,11 @@ from pathlib import Path
 
 from PIL import Image
 
-from engine.cards import H, W, caption_chunks, caption_png, ensure_assets, pick_pose, tag_png, verse_card_png
+from engine.cards import CLIP_H, H, W, caption_chunks, caption_png, clip_area_png, ensure_assets, pick_pose, tag_png, verse_card_png
 from engine.errors import EngineError
 from engine.media import probe
 from engine.schemas import Script, ScriptScene
 
-CLIP_H = 864  # the original clip takes the top 45% of the frame
 PAD_SECONDS = 0.25  # a short breath after each scene's audio
 FPS = 30
 CORAL = "#FF8D7A"
@@ -117,7 +117,18 @@ def encode(b: "SceneBuilder", length: float, out: Path) -> Path:
     return out
 
 
-def render_scene(n: int, scene: ScriptScene, tmp: Path, background: Path, poses: dict, captions: bool) -> Path:
+def clip_still(clip: Path, second: float, tmp: Path) -> Path:
+    """One picture from the original clip, laid into the top area. Made once per second value."""
+    out = tmp / f"still_{int(second * 100)}.png"
+    if not out.exists():
+        raw = tmp / "raw_frame.png"
+        ffmpeg(["-ss", f"{second:.2f}", "-i", str(clip), "-frames:v", "1", str(raw)])
+        clip_area_png(raw, out)
+    return out
+
+
+def render_scene(n: int, scene: ScriptScene, tmp: Path, background: Path, poses: dict, captions: bool,
+                 clip: Path | None = None) -> Path:
     length = round(scene.seconds + PAD_SECONDS, 3)
     b = SceneBuilder(length)
     bg = b.still(background)
@@ -129,6 +140,9 @@ def render_scene(n: int, scene: ScriptScene, tmp: Path, background: Path, poses:
         card_h = Image.open(card).height
         b.overlay(b.still(card), "0", str((H - card_h) // 2 - 40))
     else:
+        if scene.frame_at is not None and clip is not None and clip.exists():
+            b.overlay(b.still(clip_still(clip, scene.frame_at, tmp)), "0", "0")  # what is being answered, at the top
+            b.overlay(b.still(tag_png("FROM THE CLIP", tmp / "tag2.png")), "24", "24")
         pose = pick_pose(poses, scene.pose)
         b.overlay(b.still(pose), "(W-w)/2", str(H - 1000 - 20), pre="scale=-1:1000")
         if captions:
@@ -176,7 +190,7 @@ def run_render(scenes: list[ScriptScene], verdict: str, clip: Path, run_dir: Pat
             if s.kind == "claim":
                 segments.append(render_claim(n, s, clip, clip_has_audio, tmp, background, pick_pose(poses, "listening")))
             else:
-                segments.append(render_scene(n, s, tmp, background, poses, captions))
+                segments.append(render_scene(n, s, tmp, background, poses, captions, clip))
         listing = tmp / "segments.txt"
         listing.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in segments), encoding="utf-8")
         video = run_dir / "video.mp4"

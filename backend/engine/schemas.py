@@ -179,6 +179,7 @@ class ScriptScene(BaseModel):
     verify: list[str] = []  # things a human must check before publishing (talk scenes)
     cutaways: list[Cutaway] = []  # moments of the original clip to show during this scene
     audio: str | None = None  # path of this scene's narration (set by the voice step)
+    frame_at: float | None = None  # reply scenes: second of the original clip whose still frame is shown at the top
     pose: str | None = None  # name of the character picture to show (a file in storage/assets/characters)
     role: Literal["intro", "bridge", "outro"] | None = None  # framing lines added around the script by the video step
 

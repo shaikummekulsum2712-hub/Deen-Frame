@@ -15,7 +15,7 @@ from pathlib import Path
 
 import arabic_reshaper
 from bidi.algorithm import get_display
-from PIL import Image, ImageDraw, ImageFont, features
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
 
 from app.config import settings
 from engine.errors import EngineError
@@ -155,6 +155,23 @@ def verse_card_png(reference: str, arabic: str, english: str, credit: str, path:
     d.text((W // 2, 30 + total - 38), credit, font=font(26), fill="#9AA29A", anchor="mm")
     img.save(path)
     return path
+
+
+CLIP_H = 864  # the original clip's area at the top: 45% of the frame
+
+
+def clip_area_png(frame: Path, out: Path) -> Path:
+    """A still picture from the original clip, fitted into the top area; a blurred copy fills the sides."""
+    src = Image.open(frame).convert("RGB")
+    cover = max(W / src.width, CLIP_H / src.height)
+    back = src.resize((int(src.width * cover) + 1, int(src.height * cover) + 1))
+    left, top = (back.width - W) // 2, (back.height - CLIP_H) // 2
+    back = back.crop((left, top, left + W, top + CLIP_H)).filter(ImageFilter.GaussianBlur(25))
+    fit = min(W / src.width, CLIP_H / src.height)
+    front = src.resize((int(src.width * fit), int(src.height * fit)))
+    back.paste(front, ((W - front.width) // 2, (CLIP_H - front.height) // 2))
+    back.save(out)
+    return out
 
 
 DEFAULT_POSE = "neutral"

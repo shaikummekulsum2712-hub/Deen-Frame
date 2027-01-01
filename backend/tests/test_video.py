@@ -144,3 +144,30 @@ def test_video_needs_a_saved_script(tmp_path):
     clip = make_clip(tmp_path / "sample.mp4")
     with pytest.raises(EngineError, match="No script"):
         run_pipeline(clip, tmp_path / "runs", video=True)
+
+
+def test_reply_scenes_get_a_picture_from_the_clip_that_carries_forward():
+    script = make_script()  # scene 0 has a cutaway at 0.2-1.2s; the verse and last scene have none
+    script.scenes[2].cutaways = [Cutaway(start=10, end=14, text="later")]
+    timeline = build_timeline(script, 60)
+    replies = [s for s in timeline if s.role is None and s.kind != "claim"]
+    assert [s.frame_at for s in replies] == [0.7, None, 12.0]  # verse scenes show the card, not a picture
+    no_cut = make_script()
+    no_cut.scenes[0].cutaways = []
+    assert all(s.frame_at is None for s in build_timeline(no_cut, 60))
+
+
+def test_check_assets_finds_the_usual_picture_problems(tmp_path):
+    from engine.check_assets import check
+
+    assert any("TIP" in line for line in check(tmp_path))  # empty folder
+    ensure_assets(tmp_path)  # placeholders
+    lines = " | ".join(check(tmp_path))
+    assert "placeholder" in lines
+    (tmp_path / "characters" / "neutral.png").unlink()
+    (tmp_path / "characters" / "explaining.png").unlink()
+    Image.new("RGB", (400, 600), "white").save(tmp_path / "characters" / "My Pose.png")  # no alpha, small, spaces
+    Image.new("RGB", (800, 800), "white").save(tmp_path / "background.png")
+    lines = " | ".join(check(tmp_path))
+    for expected in ("no transparent background", "avoid spaces", "only 600px tall", "not 9:16", "no neutral.png"):
+        assert expected in lines
