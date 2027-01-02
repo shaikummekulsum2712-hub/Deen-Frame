@@ -192,20 +192,24 @@ python -m engine.run clip.mp4 --llm openrouter --rewrite --output-type education
 # if it finds problems it writes chatgpt_fix.txt: paste that to ChatGPT, save the new reply, run again
 ```
 
-## The website (page 1: upload a clip and watch progress)
+## The website (four pages)
 
 ```powershell
 cd backend
+python -m pip install -r requirements.txt
+python -m pip install -r requirements-engine.txt
 python -m uvicorn app.main:app --reload
 # open http://127.0.0.1:8000
 ```
 
-- `frontend/` holds the page (plain HTML, CSS and JavaScript). The same FastAPI app serves it, so there is one server and nothing to build.
-- Pick a video, a transcription choice and an AI model, press Start. The page asks the server every second how the run is going and shows each step with its time, model and tokens.
-- One run at a time (transcription and the free AI models are heavy and rate-limited). Earlier runs are listed at the bottom; click one to see it again.
-- The website works on the same files as the command line (`storage/runs/<name>/`), so both show the same runs.
-- If the database is not reachable the server still starts (only a warning is logged); this page does not need it yet.
-- Pages 2 to 4 (Review, Video, Assets) are built one at a time after this one.
+- `frontend/` is plain HTML, CSS and JavaScript (no build step). The same FastAPI app serves it, so there is one server.
+- **1 Upload**: pick a clip, press Start, watch read / transcribe / analyse, see what the clip says. Earlier runs are listed at the bottom.
+- **2 Review**: choose the reply style and length, the engine researches and writes the prompt. Copy it into ChatGPT, paste ChatGPT's JSON answer back. If the engine finds problems you get a "fix message" to send back to ChatGPT. When the answer passes you see the script.
+- **3 Video**: choose the voice (edge = real, mock = silent), make the video, play it, download it, copy the description.
+- **4 Assets**: upload the background and your character poses (name = pose name), delete poses, see the warnings.
+- The "Working on" box at the top picks which run pages 1 to 3 show. One job runs at a time.
+- The website works on the same files as the command line (`storage/runs/<name>/`). If the database is not reachable the server still starts (a warning is logged); Review needs it for playbooks.
+- Files: `app/routes_runs.py`, `app/routes_assets.py`, `app/jobs.py`; `frontend/common.js` (shared), `upload.js`, `review.js`, `video.js`, `assets.js`, `start.js`.
 
 ## Voice and video (script.json -> video.mp4)
 

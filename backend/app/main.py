@@ -19,6 +19,7 @@ from app import models  # noqa: F401  (importing registers the tables on Base)
 from app.config import settings
 from app.database import SessionLocal, initialize_database
 from app.routes_projects import router as projects_router
+from app.routes_assets import router as assets_router
 from app.routes_runs import router as runs_router
 
 
@@ -42,6 +43,7 @@ app.add_middleware(
 
 app.include_router(projects_router)
 app.include_router(runs_router)
+app.include_router(assets_router)
 
 
 @app.get("/api/health")

@@ -1,11 +1,12 @@
 <!--
-WHAT: The website's page (one HTML file). It holds the structure: header, the tabs, and the
-      cards for "Upload a clip", "Progress", "What the clip says" and "Earlier runs".
-WHY:  HTML is only the skeleton. The look is in style.css and the behaviour is in app.js,
-      so each file has one job and is easy to read.
+WHAT: The website's page (one HTML file). It holds the structure of all four pages: Upload,
+      Review, Video and Assets. Only one page is visible at a time; the tabs switch between them.
+WHY:  HTML is only the skeleton. The look is in style.css and the behaviour is in the .js files,
+      one per page, so each file has one job and is easy to read.
 HOW:  Plain HTML, no framework. The FastAPI app serves this folder at http://127.0.0.1:8000/.
       JavaScript finds elements here by their id (for example id="steps") and fills them in.
-      The `hidden` attribute hides a card until there is something to show.
+      The `hidden` attribute hides something until there is something to show. The tabs are
+      links like #review; common.js shows the matching <section class="page">.
 -->
 <!doctype html>
 <html lang="en">
@@ -19,55 +20,208 @@ HOW:  Plain HTML, no framework. The FastAPI app serves this folder at http://127
   <header class="top">
     <div class="logo">DEEN<span>FRAME</span></div>
     <nav class="tabs">
-      <a class="tab active">1 Upload</a>
-      <a class="tab soon" title="Coming next">2 Review</a>
-      <a class="tab soon" title="Coming next">3 Video</a>
-      <a class="tab soon" title="Coming next">4 Assets</a>
+      <a class="tab" href="#upload" data-tab="upload">1 Upload</a>
+      <a class="tab" href="#review" data-tab="review">2 Review</a>
+      <a class="tab" href="#video" data-tab="video">3 Video</a>
+      <a class="tab" href="#assets" data-tab="assets">4 Assets</a>
     </nav>
   </header>
 
+  <div class="runbar" id="runbar">
+    <label>Working on
+      <select id="run-picker"></select>
+    </label>
+    <span class="hint" id="runbar-hint"></span>
+  </div>
+
   <main>
-    <section class="card" id="upload-card">
-      <h2><span class="num">1</span> Upload a clip</h2>
-      <p class="hint">The video you want to answer. The engine listens to it, writes down what is said and works out the claim.</p>
-      <form id="upload-form">
-        <label class="file" id="file-label">
-          <input type="file" id="file" accept="video/*" required>
-          <span id="file-name">Choose a video file</span>
-        </label>
-        <div class="row">
-          <label>Transcription
-            <select id="asr"></select>
+    <!-- ============ PAGE 1: UPLOAD ============ -->
+    <section class="page" id="page-upload">
+      <div class="card">
+        <h2><span class="num">1</span> Upload a clip</h2>
+        <p class="hint">The video you want to answer. The engine listens to it, writes down what is said and works out the claim.</p>
+        <form id="upload-form">
+          <label class="file" id="file-label">
+            <input type="file" id="file" accept="video/*" required>
+            <span id="file-name">Choose a video file</span>
           </label>
-          <label>AI model
-            <select id="llm"></select>
+          <div class="row">
+            <label>Transcription
+              <select id="asr"></select>
+            </label>
+            <label>AI model
+              <select id="llm"></select>
+            </label>
+          </div>
+          <p class="warn" id="warning" hidden></p>
+          <button type="submit" id="start">Start</button>
+        </form>
+      </div>
+
+      <div class="card" id="progress-card" hidden>
+        <h2><span class="num">2</span> Progress <span class="chip" id="run-status"></span></h2>
+        <p class="hint" id="run-meta"></p>
+        <ol id="steps" class="steps"></ol>
+        <p class="error" id="error" hidden></p>
+      </div>
+
+      <div class="card" id="result-card" hidden>
+        <h2><span class="num">3</span> What the clip says</h2>
+        <div id="result" class="summary"></div>
+        <button type="button" id="to-review">Next: Review &rarr;</button>
+      </div>
+
+      <div class="card" id="history-card">
+        <h2>Earlier runs</h2>
+        <ul id="history" class="history"></ul>
+        <p class="hint" id="history-empty" hidden>Nothing yet. Upload your first clip above.</p>
+      </div>
+    </section>
+
+    <!-- ============ PAGE 2: REVIEW ============ -->
+    <section class="page" id="page-review" hidden>
+      <div class="card" id="review-none" hidden>
+        <h2>Pick a clip first</h2>
+        <p class="hint">Upload a clip on page 1 (or choose an earlier run at the top), then come back here.</p>
+      </div>
+
+      <div class="card" id="review-style-card" hidden>
+        <h2><span class="num">1</span> Choose the reply</h2>
+        <div id="review-summary" class="summary"></div>
+        <form id="review-form">
+          <div class="row">
+            <label>Reply style
+              <select id="review-type"></select>
+            </label>
+            <label>Length (seconds)
+              <input type="number" id="review-seconds" min="30" max="180" value="90">
+            </label>
+          </div>
+          <label>AI model for the research
+            <select id="review-llm"></select>
           </label>
+          <p class="warn" id="review-warning" hidden></p>
+          <button type="submit" id="review-start">Research and build the prompt</button>
+        </form>
+        <ol id="review-steps" class="steps"></ol>
+        <p class="error" id="review-error" hidden></p>
+      </div>
+
+      <div class="card" id="review-chatgpt-card" hidden>
+        <h2><span class="num">2</span> Ask ChatGPT for the script</h2>
+        <ol class="howto">
+          <li>Copy the prompt below.</li>
+          <li>Open ChatGPT, paste it, and send.</li>
+          <li>Copy ChatGPT's whole answer and paste it into the second box.</li>
+        </ol>
+        <div class="buttons">
+          <button type="button" id="copy-prompt">Copy prompt</button>
+          <a class="button" id="open-chatgpt" href="https://chatgpt.com/" target="_blank" rel="noopener">Open ChatGPT</a>
         </div>
-        <p class="warn" id="warning" hidden></p>
-        <button type="submit" id="start">Start</button>
-      </form>
+        <textarea id="prompt-text" class="mono" rows="8" readonly></textarea>
+        <label>ChatGPT's answer
+          <textarea id="reply-text" class="mono" rows="8" placeholder="Paste ChatGPT's answer here (the JSON)"></textarea>
+        </label>
+        <button type="button" id="check-reply">Check the answer</button>
+        <ol id="reply-steps" class="steps"></ol>
+        <div id="reply-problems" class="error" hidden></div>
+        <div id="reply-fix" hidden>
+          <p class="hint">Copy this message, send it to ChatGPT, then paste its new answer above and check again.</p>
+          <button type="button" id="copy-fix">Copy the fix message</button>
+          <textarea id="fix-text" class="mono" rows="5" readonly></textarea>
+        </div>
+      </div>
+
+      <div class="card" id="review-script-card" hidden>
+        <h2><span class="num">3</span> The script</h2>
+        <div id="script-meta" class="hint"></div>
+        <div id="script-warnings"></div>
+        <ol id="script-scenes" class="scenes"></ol>
+        <button type="button" id="to-video">Next: Video &rarr;</button>
+      </div>
     </section>
 
-    <section class="card" id="progress-card" hidden>
-      <h2><span class="num">2</span> Progress <span class="chip" id="run-status"></span></h2>
-      <p class="hint" id="run-meta"></p>
-      <ol id="steps" class="steps"></ol>
-      <p class="error" id="error" hidden></p>
+    <!-- ============ PAGE 3: VIDEO ============ -->
+    <section class="page" id="page-video" hidden>
+      <div class="card" id="video-none" hidden>
+        <h2>No script yet</h2>
+        <p class="hint">Build the script on the Review page first. Then the video can be made here.</p>
+      </div>
+
+      <div class="card" id="video-make-card" hidden>
+        <h2><span class="num">1</span> Make the video</h2>
+        <form id="video-form">
+          <div class="row">
+            <label>Voice
+              <select id="video-tts"></select>
+            </label>
+            <label class="check"><input type="checkbox" id="video-captions" checked> Captions on the video</label>
+          </div>
+          <p class="hint" id="video-voice-hint"></p>
+          <div id="video-assets-hint"></div>
+          <button type="submit" id="video-start">Make the video</button>
+        </form>
+        <ol id="video-steps" class="steps"></ol>
+        <p class="error" id="video-error" hidden></p>
+      </div>
+
+      <div class="card" id="video-result-card" hidden>
+        <h2><span class="num">2</span> Your video</h2>
+        <video id="video-player" controls playsinline></video>
+        <div class="buttons">
+          <a class="button" id="video-download" download>Download video</a>
+        </div>
+        <label>Description (credits and things to check)
+          <textarea id="desc-text" class="mono" rows="9" readonly></textarea>
+        </label>
+        <button type="button" id="copy-desc">Copy description</button>
+        <details>
+          <summary>The video in order (timeline)</summary>
+          <pre id="timeline-text"></pre>
+        </details>
+      </div>
     </section>
 
-    <section class="card" id="result-card" hidden>
-      <h2><span class="num">3</span> What the clip says</h2>
-      <div id="result"></div>
-      <p class="hint">Next comes the Review page: pick the kind of reply and build the script.</p>
-    </section>
+    <!-- ============ PAGE 4: ASSETS ============ -->
+    <section class="page" id="page-assets" hidden>
+      <div class="card">
+        <h2><span class="num">1</span> Background</h2>
+        <p class="hint">One picture behind everything, tall (9:16, best 1080x1920).</p>
+        <div class="bg-preview" id="bg-preview"><span class="hint">No background yet: a drawn placeholder is used.</span></div>
+        <form id="bg-form">
+          <label class="file small"><input type="file" id="bg-file" accept="image/*" required><span id="bg-file-name">Choose a background picture</span></label>
+          <button type="submit">Upload background</button>
+        </form>
+      </div>
 
-    <section class="card" id="history-card">
-      <h2>Earlier runs</h2>
-      <ul id="history" class="history"></ul>
-      <p class="hint" id="history-empty" hidden>Nothing yet. Upload your first clip above.</p>
+      <div class="card">
+        <h2><span class="num">2</span> Character poses</h2>
+        <p class="hint">One transparent PNG per pose. The name is what ChatGPT picks from: <b>neutral</b> is the fallback; <b>greeting</b>, <b>closing</b> and <b>listening</b> are used for the intro, the sign-off and while their clip plays.</p>
+        <div class="poses" id="poses"></div>
+        <form id="pose-form">
+          <div class="row">
+            <label>Pose name
+              <input type="text" id="pose-name" placeholder="neutral" maxlength="30" required>
+            </label>
+            <label class="file small"><input type="file" id="pose-file" accept="image/*" required><span id="pose-file-name">Choose a pose picture</span></label>
+          </div>
+          <button type="submit">Upload pose</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2><span class="num">3</span> Check</h2>
+        <ul id="asset-checks" class="checks"></ul>
+      </div>
+      <p class="error" id="assets-error" hidden></p>
     </section>
   </main>
 
-  <script src="app.js"></script>
+  <script src="common.js"></script>
+  <script src="upload.js"></script>
+  <script src="review.js"></script>
+  <script src="video.js"></script>
+  <script src="assets.js"></script>
+  <script src="start.js"></script>
 </body>
 </html>
